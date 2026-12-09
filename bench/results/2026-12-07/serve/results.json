@@ -1,0 +1,159 @@
+{
+ "vram_idle_mib": 1472,
+ "base": {
+  "vram_mib": 2579,
+  "tok_s": 117.8
+ },
+ "merged": {
+  "vram_mib": 2559,
+  "tok_s": 117.8
+ },
+ "lora2": {
+  "vram_mib": 2740,
+  "lora_list": [
+   {
+    "id": 0,
+    "path": "lora-gguf/exa-r32-q8_0.gguf",
+    "scale": 0.0,
+    "task_name": "",
+    "prompt_prefix": ""
+   },
+   {
+    "id": 1,
+    "path": "lora-gguf/exa-r32-f16.gguf",
+    "scale": 0.0,
+    "task_name": "",
+    "prompt_prefix": ""
+   }
+  ],
+  "buffer_log": [],
+  "no_field_vs_base": {
+   "identical": "20/20",
+   "mean_prefix_agree": 1.0
+  },
+  "scale0_vs_base": {
+   "identical": "20/20",
+   "mean_prefix_agree": 1.0
+  },
+  "runtime_q8_vs_merged": {
+   "identical": "0/20",
+   "mean_prefix_agree": 0.236
+  },
+  "runtime_f16_vs_merged": {
+   "identical": "0/20",
+   "mean_prefix_agree": 0.231
+  },
+  "runtime_q8_vs_f16": {
+   "identical": "8/20",
+   "mean_prefix_agree": 0.651
+  },
+  "runtime_q8_vs_base": {
+   "identical": "0/20",
+   "mean_prefix_agree": 0.0
+  },
+  "tok_s_scale0": 116.8,
+  "tok_s_q8": 90.5,
+  "tok_s_f16": 87.4,
+  "sample_runtime_q8": [
+   "*반갑게 웃으며*\n안녕! 나 오늘 도서관에서 책 좀 읽었어. 근데 너랑 이렇게 얘기하니까 너무 좋다! 뭐 했어?",
+   "*책을 살짝 들어 보이며*\n안녕! 나 요즘 'AI와 인간의 협력'에 관한 책을 읽고 있어. AI가 어떻게 인간과 협력해서 더 나은 결과를 만들어낼 수 있는지 알아보는 중이야. 정말 흥미롭더라구!",
+   "*깜짝 놀라며*\n어? 진짜? 무슨 일이야? 무슨 문제야? 내가 도와줄 수 있을까?"
+  ],
+  "sample_merged": [
+   "*반갑게 웃으며*\n안녕! 나 오늘 도서관에서 책 좀 읽었어. 근데 너랑 얘기하는 건 언제나 즐거워! 뭐 하고 있었어?",
+   "*책을 살짝 들어 보이며*\n안녕! 나 요즘 'AI와 인간의 공존'이라는 책을 읽고 있어. AI가 우리 삶에 미치는 영향에 대해 다루고 있는데, 정말 흥미롭더라! 너는 요즘 어떤 책 읽고 있어?",
+   "*깜짝 놀라며*\n어? 무슨 일이야? 무슨 시험인데? 무슨 문제 나왔어? 내가 도와줄 수 있을까?"
+  ],
+  "sample_base": [
+   "안녕하세요! 오늘 뭐 했어?",
+   "너는 「엑사」야.",
+   "아, 그랬구나. 속상했겠다."
+  ]
+ },
+ "init_without_apply": {
+  "lora_list": [
+   {
+    "id": 0,
+    "path": "C:\\Users\\bssho\\Downloads\\VarryUpBackend\\kanana-qlora\\saves\\lora-gguf\\exa-r32-q8_0.gguf",
+    "scale": 1.0,
+    "task_name": "",
+    "prompt_prefix": ""
+   }
+  ],
+  "no_field_vs_base": {
+   "identical": "0/20",
+   "mean_prefix_agree": 0.0
+  },
+  "no_field_vs_runtime_q8": {
+   "identical": "20/20",
+   "mean_prefix_agree": 1.0
+  },
+  "empty_list_vs_runtime_q8": {
+   "identical": "19/20",
+   "mean_prefix_agree": 0.972
+  }
+ },
+ "links30": {
+  "vram_mib": 4237,
+  "buffer_log": [
+   "... x0"
+  ],
+  "tok_s_none": 120.1,
+  "tok_s_1active": 93.1,
+  "tok_s_3active": 61.7,
+  "long_sys_tokens": 862,
+  "switch": [
+   {
+    "step": "cold s1",
+    "ttft_ms": 304.3,
+    "prompt_n": 784,
+    "cache_n": 98,
+    "prompt_ms": 281.1
+   },
+   {
+    "step": "same stage, next turn",
+    "ttft_ms": 55.7,
+    "prompt_n": 24,
+    "cache_n": 878,
+    "prompt_ms": 29.3
+   },
+   {
+    "step": "switch -> s2 (new)",
+    "ttft_ms": 365.5,
+    "prompt_n": 902,
+    "cache_n": 0,
+    "prompt_ms": 318.5
+   },
+   {
+    "step": "back -> s1",
+    "ttft_ms": 95.2,
+    "prompt_n": 1,
+    "cache_n": 901,
+    "prompt_ms": 21.3
+   },
+   {
+    "step": "again -> s2",
+    "ttft_ms": 92.0,
+    "prompt_n": 1,
+    "cache_n": 901,
+    "prompt_ms": 21.1
+   },
+   {
+    "step": "switch -> s3 (new)",
+    "ttft_ms": 380.9,
+    "prompt_n": 902,
+    "cache_n": 0,
+    "prompt_ms": 319.8
+   }
+  ]
+ },
+ "links90": {
+  "vram_mib": 7591,
+  "buffer_log": [
+   "... x0"
+  ],
+  "tok_s_none": 120.3,
+  "tok_s_1active": 93.3,
+  "tok_s_3active": 61.7
+ }
+}

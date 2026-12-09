@@ -1,0 +1,63 @@
+{
+  "stage": 1,
+  "facts": [
+    {
+      "text": "민준과 엑사가 도서관에서 만나 일상 대화를 나누었다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f001",
+      "stage": 1
+    },
+    {
+      "text": "엑사는 도서관에서 방금까지 코딩 공부를 하고 있었다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f002",
+      "stage": 1
+    },
+    {
+      "text": "민준은 요즘 요리를 배우고 있으며 새로운 레시피로 파스타를 만들었고, 처음엔 어려웠지만 이제는 익숙해졌다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f003",
+      "stage": 1
+    },
+    {
+      "text": "엑사는 민준에게 파스타 비법을 다음에 꼭 알려 달라고 부탁했다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f004",
+      "stage": 1
+    }
+  ],
+  "relationships": [
+    {
+      "a": "민준",
+      "b": "엑사",
+      "a_calls_b": "엑사야",
+      "b_calls_a": "너",
+      "level_ab": "해체",
+      "level_ba": "해체",
+      "trust_ab": "보통",
+      "trust_ba": "보통",
+      "a_knows_b_name": true,
+      "b_knows_a_name": true
+    }
+  ],
+  "terms": [
+    "엑사",
+    "민준"
+  ]
+}

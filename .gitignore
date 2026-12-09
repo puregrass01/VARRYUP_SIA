@@ -1,0 +1,11 @@
+# 다시 받거나 다시 만들 수 있는 큰 파일: 모델·학습 결과·외부 도구·캐시 (GitHub 파일당 100MB 제한)
+models/
+saves/
+tools/
+.cache/
+.venv-lf/
+__pycache__/
+csharp/**/bin/
+csharp/**/obj/
+# 빌드 로그: 로컬 경로(Windows 사용자 이름)가 들어 있음
+work/**/*.log

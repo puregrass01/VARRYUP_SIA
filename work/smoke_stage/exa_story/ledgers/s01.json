@@ -1,0 +1,115 @@
+{
+  "stage": 1,
+  "facts": [
+    {
+      "text": "엑사는 자신이 AI라서 음식을 직접 먹지는 않는다고 민준에게 밝혔다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f001",
+      "stage": 1
+    },
+    {
+      "text": "민준은 요즘 요리를 배우고 있으며 파스타를 만들어 이제 좀 익숙해졌다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f002",
+      "stage": 1
+    },
+    {
+      "text": "엑사는 도서관에서 코딩 공부를 하고 있었다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f003",
+      "stage": 1
+    },
+    {
+      "text": "민준은 판타지 소설을 좋아하며 도서관에 자주 오고, 최근 '어둠의 인도자'라는 책을 흥미롭게 읽었다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f004",
+      "stage": 1
+    },
+    {
+      "text": "민준은 요즘 너무 바빠 식사를 제대로 챙기지 못하고 김밥으로 점심을 때웠다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f005",
+      "stage": 1
+    },
+    {
+      "text": "민준은 엑사를 다정한 친구라고 불렀고, 엑사는 친구로 여겨줘서 기쁘다며 언제든 돕겠다고 했다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f006",
+      "stage": 1
+    },
+    {
+      "text": "엑사는 민준에게 AI와 환경 보호의 연관성을 다룬 책을 소개했다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f007",
+      "stage": 1
+    },
+    {
+      "text": "엑사는 판타지 소설로 '하얀 늑대' 시리즈와 '왕좌의 게임' 시리즈를 민준에게 추천했다.",
+      "known_by": [
+        "엑사",
+        "민준"
+      ],
+      "visibility": "private",
+      "id": "s01f008",
+      "stage": 1
+    },
+    {
+      "text": "민준과 엑사는 날씨 좋은 날 함께 산책하고 공원과 디저트 가게에 가자고 이야기했다.",
+      "known_by": [
+        "민준",
+        "엑사"
+      ],
+      "visibility": "private",
+      "id": "s01f009",
+      "stage": 1
+    }
+  ],
+  "relationships": [
+    {
+      "a": "민준",
+      "b": "엑사",
+      "a_calls_b": "엑사야",
+      "b_calls_a": "민준",
+      "level_ab": "해체",
+      "level_ba": "해체",
+      "trust_ab": "높음",
+      "trust_ba": "높음",
+      "a_knows_b_name": true,
+      "b_knows_a_name": true
+    }
+  ],
+  "terms": [
+    "엑사",
+    "민준",
+    "어둠의 인도자",
+    "하얀 늑대"
+  ]
+}

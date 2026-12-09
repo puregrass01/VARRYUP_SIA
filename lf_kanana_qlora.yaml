@@ -1,0 +1,57 @@
+# LlamaFactory QLoRA: Kanana-2-3B 캐릭터 롤플레이
+#   pip install "llamafactory[torch,metrics,bitsandbytes]" "transformers>=4.57.1"
+#   python lf.py train lf_kanana_qlora.yaml   (kanana-qlora 폴더에서. llamafactory-cli 와 같고 캐시·임시 파일만 프로젝트 안에 둠)
+#   (USE_V1 환경변수는 켜지 않는다. 아래는 기본 v0 엔진 기준)
+
+### model
+# 모든 데이터는 프로젝트 안에: kanana-qlora 폴더에서 실행 (상대 경로 기준)
+model_name_or_path: models/kanana-2-3b-instruct   # kakaocorp/kanana-2-3b-instruct 원본을 프로젝트 안에 둔 것
+cache_dir: .cache/huggingface/datasets            # 데이터셋 가공 캐시도 프로젝트 안 (기본값은 ~/.cache)
+quantization_bit: 4
+quantization_method: bnb
+
+### method
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 32            # lora_alpha 생략 시 rank*2
+lora_target: all
+
+### dataset
+dataset_dir: work/novel/data   # extract_personas.py 결과 폴더 (dataset_info.json 포함). 'novel' 은 소설 파일명
+dataset: 하루                  # dataset_info.json 의 인물 이름. 여러 명이면 쉼표로
+# exa-data 로 학습: python convert_exa.py 후  dataset_dir: data  /  dataset: exa
+template: qwen3                # Kanana 전용 템플릿 없음. 형식이 같은 qwen3 사용
+enable_thinking: false         # 빈 <think></think> 를 프롬프트 쪽(loss 없음)에 넣음 = Kanana no_think 형식
+mask_history: true             # *.turns.jsonl 과 짝. 샘플마다 마지막 턴만 학습 → 결과적으로 모든 턴 1번씩
+cutoff_len: 2048
+preprocessing_num_workers: 4
+
+### output
+output_dir: saves/kanana-2-3b/lora/rp
+logging_steps: 10
+save_steps: 500
+plot_loss: true
+report_to: none
+
+### train
+per_device_train_batch_size: 1   # RTX 3070 8GB 실측(2026-12-08, exa): 1×16 최대 5.8GB·1.16샘플/s, 2×8 최대 7.7GB·2.36샘플/s
+                                 # 2×8 은 짧은 exa 데이터만 안전(여유 0.5GB). 단계 데이터(최대 2048토큰)는 1×16. 12GB 이상이면 2×8
+gradient_accumulation_steps: 16
+learning_rate: 2.0e-4
+num_train_epochs: 2.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.03
+bf16: true
+
+# 학습 로그의 "reasoning template ... add `_nothink` suffix" 경고는 무시 (Kanana는 빈 think 블록이 정상).
+# "Skipping this abnormal example" / "Dropped invalid example" 이 보이면 데이터 형식 문제.
+
+# ---- 병합 (별도 파일로 저장 후 python lf.py export merge.yaml) ----
+# model_name_or_path: models/kanana-2-3b-instruct   # 양자화 옵션 없이
+# adapter_name_or_path: saves/kanana-2-3b/lora/rp
+# template: qwen3
+# export_dir: saves/kanana-2-3b-rp-merged
+# export_size: 5
+# export_device: cpu
+# export_legacy_format: false

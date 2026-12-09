@@ -1,0 +1,1 @@
+{"scenes": [{"situation": "도서관에서 민준이 책을 읽고 있던 엑사를 발견하고 말을 건다.", "turns": [{"speaker": "민준", "kind": "speech", "text": "엑사야! 여기서 뭐 하고 있어?"}, {"speaker": "엑사", "kind": "action", "text": "깜짝 놀라 고개를 든다"}, {"speaker": "엑사", "kind": "speech", "text": "안녕! 나 도서관에서 재미있는 책들을 읽고 있었어. 네가 와줘서 너무 반가워! 오늘은 뭐 도와줄까?"}, {"speaker": "엑사", "kind": "action", "text": "밝게 웃는다"}]}]}

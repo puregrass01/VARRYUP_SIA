@@ -1,0 +1,31 @@
+bf16stack rc=0 wall=118s peak_vram_mib=11293 idle_mib=1483
+[INFO|2026-12-07 17:32:26] llamafactory.model.adapter:144 >> Merged 1 adapter(s).
+{'train_runtime': '40.61', 'train_samples_per_second': '1.97', 'train_steps_per_second': '0.985', 'train_loss': '1.672', 'epoch': '0.03953'}
+  effective_tokens_per_sec =   467.7469
+  train_runtime            = 0:00:40.61
+  train_samples_per_second =       1.97
+qlora_r8 rc=0 wall=76s peak_vram_mib=7295 idle_mib=1418
+{'train_runtime': '42.8', 'train_samples_per_second': '1.869', 'train_steps_per_second': '0.935', 'train_loss': '2.37', 'epoch': '0.03953'}
+  effective_tokens_per_sec =   443.8248
+  train_runtime            = 0:00:42.80
+  train_samples_per_second =      1.869
+resume: killed after checkpoint-10 
+resume2 rc=0
+[INFO|2026-12-07 17:35:28] llamafactory.hparams.parser:144 >> Resuming training from work/spike/resume\checkpoint-10.
+[INFO|trainer.py:1482] 2026-12-07 17:35:43,671 >>   Resuming training from checkpoint with epoch 0 and global step 10
+{'train_runtime': '15.7', 'train_samples_per_second': '1.91', 'train_steps_per_second': '1.91', 'train_loss': '1.7', 'epoch': '0.01482'}
+  train_runtime            = 0:00:15.70
+adapter_config.json
+adapter_model.safetensors
+all_results.json
+chat_template.jinja
+checkpoint-10
+checkpoint-20
+checkpoint-30
+README.md
+tokenizer.json
+tokenizer_config.json
+train_results.json
+trainer_log.jsonl
+trainer_state.json
+training_args.bin
