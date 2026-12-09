@@ -26,10 +26,13 @@ ROSTER = ("라헬10002 카나10003 에밀리10004 아이린10005 퓨리스10006 
           "라시스10020 리타10021 에레스10022 로디10023 메이디10024 플로렌스10025 오필리아10026 아미10027 "
           "에이프릴10028 캐시10029 이누에10030 지니10031 레아스10032 마들렌10050 크루아10051 브리10052 노엘10053").split()
 MODEL_ID = {"레아스": 101, "에밀리": 102, "퓨리스": 103, "지니": 104, "라비": 105}
-# 버전 경계 기본 제안값(사용자 미확정): episode_step 범위 → 포함 에피소드(누적)
 # 자동 판별이 틀린 에피소드의 픽시 (영상ID, 번호) → 픽시. 근거: 대본 화자 집계
 FIX_PIXIE = {("NcRr_5CPeIY", "9"): "지니"}  # '루시'로 판별됐으나 화자는 지니 37줄·루시 0줄
-VERSIONS = (("v1", "0-2", "1,2"), ("v2", "3-5", "1,2,3,4,5"), ("v3", "6-8", "1,2,3,4,5,6,7,8,9"))
+# 버전 경계 (사용자 결정 2026-12-10): 버전 → 게임 조건, 학습에 넣을 에피소드(누적). v4 장 상한은 픽시마다 다름(빈칸=미정)
+VERSIONS = (("v1", "기본 (ep1~4 전부 클리어 전)", "1"),
+            ("v2", "ep1~4 전부 클리어", "1,2,3,4"),
+            ("v3", "ep9(히든) 클리어", "1,2,3,4,9"),
+            ("v4", "픽시별 메인 챕터 클리어", "1,2,3,4,9"))
 
 
 def read(p):
@@ -108,9 +111,9 @@ def build(src, nicks, forbid):
     vb_path = MOE / "versions" / "version_boundaries.tsv"
     vb = read(vb_path) if vb_path.exists() else []
     have = {(r["픽시"], r["버전"]) for r in vb}
-    rows = [[r["픽시"], r["버전"], r["episode_step"], r["episodes"], r["story_ch_max"]] for r in vb]
-    rows += [[r[0], v, step, eps, ""] for r in roster for v, step, eps in VERSIONS if (r[0], v) not in have]
-    write(vb_path, ["픽시", "버전", "episode_step", "episodes", "story_ch_max"], rows)
+    rows = [[r["픽시"], r["버전"], r["조건"], r["episodes"], r["story_ch_max"]] for r in vb]
+    rows += [[r[0], v, cond, eps, ""] for r in roster for v, cond, eps in VERSIONS if (r[0], v) not in have]
+    write(vb_path, ["픽시", "버전", "조건", "episodes", "story_ch_max"], rows)
 
     leaks = [str(p) for p in DATASET.rglob("*.tsv") for s in forbid if s and s in p.read_text(encoding="utf-8")]
     for r in index:

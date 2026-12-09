@@ -7,15 +7,15 @@
 
 데이터 고르기 = versions/version_boundaries.tsv 의 그 픽시·버전 행:
   episodes      이 버전까지 포함할 픽시 에피소드 번호 (누적, 예 "1,2")
-  story_ch_max  포함할 메인 스토리 마지막 장(moe/dataset/story/chNN_MM.tsv 가 있을 때만 의미).
-                비어 있으면 메인 스토리 없이 에피소드만 사용
+  story_ch_max  포함할 메인 스토리 마지막 장(moe/dataset/story/chNN_MM.tsv). v4 전용, 픽시마다 다름.
+                v1~v3 은 메인 스토리 없이 에피소드만. v4 인데 비어 있으면 중단(미정)
 
 변환 규칙 (장면 = TSV 파일 1개 = 대화 1개):
   - 대상 픽시가 연달아 말한 줄 묶음 = assistant 턴 1개 (줄은 공백으로 이음)
   - 그 앞(직전 assistant 턴 이후)의 다른 줄 = user 턴. Player 줄은 "플레이어: …", 다른 화자는 "[장면] 화자: …",
     화자 없는 지문은 "[지문] …". 최근 --ctx 줄만 남김
   - 마지막 user 턴 맨 앞에만 "[상태] …" 줄 (런타임과 같게). 히스토리는 최근 --hist 쌍
-  - assistant 턴이 --max-chars 를 넘으면 샘플 제외(개수 출력). 응답 목표 길이 10~40자
+  - assistant 턴이 --max-chars(기본 40) 를 넘으면 샘플 제외(개수 출력). 응답 길이 10~40자
 """
 import argparse
 import csv
@@ -59,7 +59,7 @@ def user_text(ctx):
     return "\n".join(lines) or "(대화 시작)"
 
 
-def convert(rows, pixie, system, state, ctx_n=6, hist=6, max_chars=60):
+def convert(rows, pixie, system, state, ctx_n=6, hist=6, max_chars=40):
     """장면 1개 → 샘플 목록(각 샘플 = 마지막 assistant 턴만 학습). 반환 (samples, dropped)."""
     pairs, ctx, samples, dropped, i = [], [], [], 0, 0
     while i < len(rows):
@@ -104,7 +104,7 @@ def main():
     ap.add_argument("--out", default="data")
     ap.add_argument("--ctx", type=int, default=6)
     ap.add_argument("--hist", type=int, default=6)
-    ap.add_argument("--max-chars", type=int, default=60)
+    ap.add_argument("--max-chars", type=int, default=40)
     a = ap.parse_args()
     if a.check:
         return check()
@@ -117,9 +117,11 @@ def main():
     if "TODO" in system:
         sys.exit(f"{card} 에 TODO 가 남아 있음 → 카드부터 완성")
     episodes = {int(x) for x in row["episodes"].split(",") if x.strip()}
-    state = f"[상태] 버전={a.version} 단계={row['episode_step']}"
+    state = f"[상태] 버전={a.version}"
     alias = load_alias()
-    ch_max = int(row["story_ch_max"]) if row["story_ch_max"].strip() else 0
+    if a.version == "v4" and not row["story_ch_max"].strip():
+        sys.exit(f"{a.pixie} v4 의 story_ch_max(메인 챕터) 미정 → 사용자에게 받기")
+    ch_max = int(row["story_ch_max"]) if a.version == "v4" else 0
     samples, dropped, files = [], 0, pick_files(a.pixie, episodes, ch_max)
     if not files:
         sys.exit(f"{a.pixie} 대본 없음 (moe/dataset/episodes/{a.pixie}/) → OCR 대기")
@@ -145,10 +147,10 @@ def main():
 def check():
     rows = [("", "지문"), ("Player", "안녕"), ("카나", "늦었어요"), ("레아스", "마스터!"), ("레아스", "반가워요"),
             ("Player", "응"), ("레아스", "x" * 99), ("Player", "또"), ("레아스", "네")]
-    s, d = convert(rows, "레아스", "SYS", "[상태] 버전=v1 단계=0-2", max_chars=60)
+    s, d = convert(rows, "레아스", "SYS", "[상태] 버전=v1", max_chars=40)
     assert d == 1 and len(s) == 2, (d, s)
     m = s[0]["messages"]
-    assert m[1]["content"] == "[상태] 버전=v1 단계=0-2\n[지문] 지문\n플레이어: 안녕\n[장면] 카나: 늦었어요", m[1]
+    assert m[1]["content"] == "[상태] 버전=v1\n[지문] 지문\n플레이어: 안녕\n[장면] 카나: 늦었어요", m[1]
     assert m[2]["content"] == "마스터! 반가워요"
     m = s[1]["messages"]  # 히스토리에 제외된 긴 턴도 남고, [상태]는 마지막 user 턴에만
     assert [x["role"] for x in m] == ["system", "user", "assistant", "user", "assistant", "user", "assistant"]
