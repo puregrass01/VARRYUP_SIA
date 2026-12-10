@@ -1,14 +1,20 @@
-// 측정·검증용: dotnet ExaChat.dll [port] [system 파일] [--warmup | --selftest | --ctxtest]
+// 측정·검증용: dotnet ExaChat.dll [port] [system 파일] [--warmup | --selftest | --ctxtest | --emotetest | --emotelive]
 //   기본       연결 지연 / 3턴 대화 캐시 on·off 측정
 //   --selftest 기록 정리 후 캐시 유지, 스트림 중간 중단 후 다음 턴 지연, 시간 제한 예외 (서버 -c 4096)
 //   --ctxtest  컨텍스트 초과 시 자동 복구 (서버를 -c 512 로 띄워서 실행)
+//   --emotetest 오프라인 관계/감정/표정/JSON/Pre-Reply 파이프라인 단위 테스트 (서버 불필요)
+//   --emotelive [port] [cardPath] [jsonPath] [--turns "m1|m2"]  실제 llama-server 연동 확인
 //   host <엔진.exe> <모델.gguf> <system 파일>   엔진 실행 관리 검증 (ChatModelHost 가 직접 띄움)
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using ExaChat;
 
 Console.OutputEncoding = Encoding.UTF8;
+if (args.Contains("--emotetest")) { await EmoteTest(); return; }
+if (args.Contains("--emotelive")) { await EmoteLive(args); return; }
 if (args.Length > 0 && args[0] is "host" or "host-orphan-child") { await HostTest(args); return; }
 var pos = args.Where(a => !a.StartsWith("--")).ToArray();  // [port] [system 파일] 은 플래그 앞뒤 어디든 (플래그만 줘도 됨)
 int port = pos.Length > 0 ? int.Parse(pos[0]) : 8080;
@@ -211,3 +217,407 @@ async Task HostTest(string[] a)
 
 static async Task<bool> IsSleeping(HttpClient h) =>
     JsonNode.Parse(await h.GetStringAsync("props"))?["is_sleeping"]?.GetValue<bool>() ?? false;
+
+static void AssertTest(bool ok, string what)
+{
+    Console.WriteLine($"  {(ok ? "PASS" : "FAIL")} {what}");
+    if (!ok) Environment.ExitCode = 1;
+}
+
+static string? FindRepoFile(string relativePath)
+{
+    foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+    {
+        var dir = new DirectoryInfo(start);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, relativePath);
+            if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+    }
+    return null;
+}
+
+static async Task EmoteTest()
+{
+    Console.WriteLine("=== [emotetest] 오프라인 관계·감정·표정·Pre-Reply 파이프라인 검증 ===");
+
+    // 1. Vocab parity with moe/format/state_vocab.json
+    var vocabPath = FindRepoFile(Path.Combine("moe", "format", "state_vocab.json"));
+    AssertTest(vocabPath is not null, "moe/format/state_vocab.json 탐색");
+    var vocab = vocabPath is not null ? StateVocab.LoadFromFile(vocabPath) : StateVocab.Default;
+    var def = StateVocab.Default;
+    AssertTest(vocab.Stages.Count == 6 && vocab.Emotions.Count == 10 && vocab.Expressions.Count == 8,
+        $"어휘 개수 일치 (stages={vocab.Stages.Count}, emotions={vocab.Emotions.Count}, expressions={vocab.Expressions.Count})");
+    bool parity = Enumerable.Range(0, 6).All(i =>
+        vocab.Stages[i].Key == def.Stages[i].Key
+        && Math.Abs(vocab.Stages[i].MinWarmth - def.Stages[i].MinWarmth) < 0.001
+        && vocab.Stages[i].Label == def.Stages[i].Label
+        && vocab.Stages[i].SpeechTone == def.Stages[i].SpeechTone)
+        && vocab.Emotions.SequenceEqual(def.Emotions)
+        && vocab.Expressions.Select(e => e.Key).SequenceEqual(def.Expressions.Select(e => e.Key));
+    AssertTest(parity, "state_vocab.json 과 StateVocab.Default 완전 일치");
+
+    // 2. 7-dim math & 6-stage thresholds
+    var s0 = RelationshipState.CreateInitial("라비", "v1", vocab);
+    AssertTest(Math.Abs(s0.Warmth - 5.0) < 0.001 && s0.GetStage(vocab).Key == "near-strangers",
+        "초기 warmth=5.0 및 단계=near-strangers");
+
+    var sClamped = s0.ApplyTurn(new RelationshipDelta(99, 99, 99, 99, 99, 99, 99), 3, "기쁨", "smile", "과다 델타 테스트", vocab);
+    AssertTest(sClamped.Stats.Affection == 9 && sClamped.Stats.Curiosity == 14 && sClamped.Stats.Tension == 6,
+        $"과대 델타 클램핑 (aff={sClamped.Stats.Affection}, cur={sClamped.Stats.Curiosity}, ten={sClamped.Stats.Tension})");
+
+    AssertTest(
+        vocab.ResolveStage(0).Key == "near-strangers"
+        && vocab.ResolveStage(9.8).Key == "near-strangers"
+        && vocab.ResolveStage(10).Key == "acquaintances"
+        && vocab.ResolveStage(25).Key == "warming-up"
+        && vocab.ResolveStage(45).Key == "getting-close"
+        && vocab.ResolveStage(65).Key == "close"
+        && vocab.ResolveStage(82).Key == "sweethearts",
+        "6단계 warmth 경계값 (0 / 10 / 25 / 45 / 65 / 82) 판정");
+
+    // 3. Shallow vs attached strain, breakup, scar escalation, and reconciliation
+    var shallow = s0;
+    for (int i = 0; i < 15; i++)
+        shallow = shallow.ApplyTurn(new RelationshipDelta(Tension: 6), -3, "화남", "angry", "초반 갈등", vocab, isHostile: true);
+    AssertTest(shallow.Stats.Tension == 90 && !shallow.Flags.BrokenUp && !shallow.Flags.OnTheRocks,
+        "초반(EverAttached=false) 상태에서는 긴장이 높아도 결별/위기 미진입");
+
+    var attached = RelationshipState.CreateInitial("라비", "v2", vocab) with
+    {
+        Stats = new RelationshipStats(50, 50, 50, 50, 50, 20, 10),
+        Flags = new RelationshipFlags(EverAttached: true),
+    };
+    // tension 10 -> 78 (> 75, <= 75+12=87): first trouble -> OnTheRocks
+    var rocked = attached with { Stats = attached.Stats with { Tension = 74 } };
+    rocked = rocked.ApplyTurn(new RelationshipDelta(Tension: 4), -2, "서운함", "sad", "다툼", vocab);
+    AssertTest(rocked.Flags.OnTheRocks && !rocked.Flags.BrokenUp, "애착 형성 후 tension>75 진입 시 OnTheRocks 경고 상태");
+
+    var broken = rocked.ApplyTurn(new RelationshipDelta(Affection: -2, Tension: 4), -3, "화남", "angry", "악화", vocab, isHostile: true);
+    AssertTest(broken.Flags.BrokenUp && broken.Flags.BreakupCount == 1, "OnTheRocks 중 악화 시 BrokenUp 전환 및 breakupCount=1");
+
+    // Reconcile when warmth >= 50 + 5(scar) and tension <= 35
+    var reconciled = broken with { Stats = new RelationshipStats(60, 60, 60, 60, 60, 30, 34) };
+    reconciled = reconciled.ApplyTurn(new RelationshipDelta(Comfort: 1), 2, "평온", "smile", "화해", vocab);
+    AssertTest(!reconciled.Flags.BrokenUp && !reconciled.Flags.OnTheRocks && reconciled.Flags.BreakupCount == 1,
+        "충분한 회복 시 재결합(BrokenUp=false) 및 흉터(breakupCount=1) 유지");
+
+    // Scar lowers tensionCeil from 75 -> 70: tension 71 now triggers OnTheRocks
+    var scarred = reconciled with { Stats = reconciled.Stats with { Tension = 67 } };
+    scarred = scarred.ApplyTurn(new RelationshipDelta(Tension: 4), -1, "경계", "sad", "재갈등", vocab);
+    AssertTest(scarred.Flags.OnTheRocks, "흉터 적용으로 낮아진 tensionCeil(70)에서 재차 OnTheRocks 진입");
+
+    // 4. Prompt format & no-number invariant
+    var promptPlain = sClamped.FormatPromptState(vocab);
+    AssertTest(promptPlain.StartsWith("[상태] 버전=v1 | 관계=처음 만난 사이 | 감정=기쁨 | 표정=미소 | 어조="),
+        $"표준 [상태] 문자열 포맷 확인: {promptPlain}");
+    var promptAfterVersion = promptPlain.Replace("버전=v1", "");
+    AssertTest(!promptAfterVersion.Any(char.IsDigit), "프롬프트 [상태] 문자열에 스탯 숫자 비노출");
+    var promptTense = (s0 with { Stats = s0.Stats with { Tension = 65 } }).FormatPromptState(vocab);
+    AssertTest(promptTense.Contains(vocab.TensionToneHint), "긴장>=60 일 때 어조 힌트 자동 결합");
+
+    // 5. Atomic JSON persistence, UTF-8 Korean readability, live external edit reload, and Pre-Reply Stub tests
+    var tmpDir = Path.Combine(Path.GetTempPath(), $"exachat-emote-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tmpDir);
+    try
+    {
+        var jsonPath = Path.Combine(tmpDir, "라비.json");
+        var stub = new StubLlmHandler();
+        using var stubHttp = new HttpClient(stub) { BaseAddress = new Uri("http://127.0.0.1:18080/") };
+
+        var client = new ExaChatClient(stubHttp, "SYS_CARD") { Temperature = 0, MaxTokens = 48 };
+        var judge = new PreTurnJudge(stubHttp, vocab) { Timeout = TimeSpan.FromSeconds(5) };
+        using var session = new EmoteChatSession(client, judge, "라비", "v1", jsonPath, vocab);
+
+        var initialDisk = File.ReadAllText(jsonPath, Encoding.UTF8);
+        AssertTest(initialDisk.Contains("처음 만난 사이") && !initialDisk.Contains(@"\u"), "초기 JSON 저장 UTF-8 한글 가독성 (이스케이프 없음)");
+
+        // 5a. Normal Pre-Reply turn order & KV cache preservation
+        var eventOrder = new List<string>();
+        session.StateUpdated += snap => eventOrder.Add($"state:{snap.Expression.Key}:{snap.State.Emotion}");
+
+        stub.NextJudgeStatus = HttpStatusCode.OK;
+        stub.NextJudgeContent =
+            "<think>유저가 반갑게 인사함</think>\n```json\n" +
+            "{\"engagement\":2,\"affectionDelta\":3,\"trustDelta\":2,\"chemistryDelta\":2,\"comfortDelta\":2,\"respectDelta\":1,\"curiosityDelta\":2,\"tensionDelta\":0,\"emotion\":\"설렘\",\"expression\":\"smile\",\"note\":\"따뜻한 첫인사\"}\n" +
+            "```";
+        stub.NextReplyChunks = new[] { "어머, ", "반가워요 마스터!" };
+
+        var streamed = new StringBuilder();
+        await foreach (var delta in session.StreamTurnAsync("오늘 반가웠어!"))
+        {
+            eventOrder.Add($"delta:{delta}");
+            streamed.Append(delta);
+        }
+
+        AssertTest(eventOrder.Count >= 2 && eventOrder[0] == "state:smile:설렘" && eventOrder[1].StartsWith("delta:"),
+            "Pre-Reply 판정 및 StateUpdated 가 첫 대사 스트리밍 델타보다 먼저 실행됨");
+        AssertTest(streamed.ToString() == "어머, 반가워요 마스터!", $"스트리밍 대사 수신 확인: {streamed}");
+
+        var judgeReq = stub.LastJudgeRequest!;
+        var replyReq = stub.LastReplyRequest!;
+        AssertTest(judgeReq["cache_prompt"]?.GetValue<bool>() == false
+            && judgeReq["response_format"]?["type"]?.GetValue<string>() == "json_schema"
+            && Math.Abs((judgeReq["temperature"]?.GetValue<double>() ?? -1) - 0) < 0.001,
+            "PreTurnJudge 요청이 cache_prompt=false, json_schema, temperature=0 사용");
+        var replyMsgs = replyReq["messages"]!.AsArray();
+        AssertTest(replyMsgs[0]!["content"]!.GetValue<string>() == "SYS_CARD"
+            && replyMsgs[^1]!["content"]!.GetValue<string>().StartsWith("[상태] 버전=v1 | 관계=처음 만난 사이 | 감정=설렘 | 표정=미소")
+            && replyMsgs[^1]!["content"]!.GetValue<string>().EndsWith("플레이어: 오늘 반가웠어!"),
+            "본 응답 요청의 system 카드 불변 및 마지막 user 턴 [상태] + 플레이어 접두어 주입");
+
+        var savedObj = JsonNode.Parse(File.ReadAllText(jsonPath, Encoding.UTF8))!.AsObject();
+        AssertTest(savedObj["turnCount"]!.GetValue<int>() == 1
+            && savedObj["emotion"]!.GetValue<string>() == "설렘"
+            && savedObj["expression"]!.GetValue<string>() == "smile",
+            "턴 종료 후 JSON 파일(turnCount=1, emotion=설렘, expression=smile) 영속 확인");
+
+        // 5b. External manual JSON edit reload (even within same millisecond)
+        var editedStats = savedObj["stats"]!.AsObject();
+        editedStats["affection"] = 90;
+        editedStats["trust"] = 90;
+        editedStats["chemistry"] = 90;
+        editedStats["comfort"] = 90;
+        editedStats["respect"] = 90;
+        File.WriteAllText(jsonPath, savedObj.ToJsonString(), new UTF8Encoding(false));
+
+        stub.NextJudgeContent =
+            "{\"engagement\":1,\"affectionDelta\":0,\"trustDelta\":0,\"chemistryDelta\":0,\"comfortDelta\":0,\"respectDelta\":0,\"curiosityDelta\":0,\"tensionDelta\":0,\"emotion\":\"기쁨\",\"expression\":\"blush\",\"note\":\"유지\"}";
+        var afterExternalEdit = await session.SendTurnAsync("오랜만이야");
+        AssertTest(afterExternalEdit.Snapshot.Stage.Key == "sweethearts" && afterExternalEdit.Snapshot.State.Warmth >= 82,
+            $"외부 JSON 수동 편집 후 즉시 재계산 반영 (stage={afterExternalEdit.Snapshot.Stage.Key}, warmth={afterExternalEdit.Snapshot.State.Warmth:F1})");
+
+        // 5c. Sycophantic LLM vs hostility floor override
+        stub.NextJudgeContent =
+            "{\"engagement\":2,\"affectionDelta\":3,\"trustDelta\":2,\"chemistryDelta\":1,\"comfortDelta\":2,\"respectDelta\":2,\"curiosityDelta\":0,\"tensionDelta\":0,\"emotion\":\"기쁨\",\"expression\":\"smile\",\"note\":\"좋은 말\"}";
+        var hostileResult = await session.SendTurnAsync("너 진짜 귀찮게 굴지 마");
+        AssertTest(hostileResult.Snapshot.State.Stats.Tension >= 4
+            && hostileResult.Snapshot.State.Emotion == "화남"
+            && hostileResult.Snapshot.Expression.Key == "angry"
+            && hostileResult.Snapshot.State.Flags.Offended,
+            "적대 발화 시 아첨성 LLM 응답을 덮어쓰는 hostility floor 동작 확인");
+
+        // 5d. Judge HTTP 500 & invalid JSON fail-safe
+        stub.NextJudgeStatus = HttpStatusCode.InternalServerError;
+        var err500Result = await session.SendTurnAsync("미안해 아까는 심했어");
+        AssertTest(err500Result.Snapshot.Judge is { LlmUsed: false } && err500Result.Reply == "어머, 반가워요 마스터!",
+            "Judge HTTP 500 실패 시 규칙 폴백 및 정상 응답 스트리밍");
+
+        stub.NextJudgeStatus = HttpStatusCode.OK;
+        stub.NextJudgeContent = "not valid json at all";
+        var badJsonResult = await session.SendTurnAsync("오늘 실험 어땠어?");
+        AssertTest(badJsonResult.Snapshot.Judge is { LlmUsed: false } && badJsonResult.Reply == "어머, 반가워요 마스터!",
+            "Judge 잘못된 JSON 응답 시 예외 없이 폴백 및 정상 응답 스트리밍");
+
+        // 6. ExaChatClient LoRA field & ChatModelHost.BuildServerArguments
+        var loraClient = new ExaChatClient(stubHttp, "SYS");
+        using var noLoraReq = loraClient.BuildRequest("안녕");
+        var noLoraJson = JsonNode.Parse(await noLoraReq.Content!.ReadAsStringAsync())!.AsObject();
+        AssertTest(!noLoraJson.ContainsKey("lora"), "LoraId=null 이면 요청 JSON 에 lora 필드 생략");
+
+        loraClient.LoraId = 2;
+        loraClient.LoraScale = 1.0;
+        using var withLoraReq = loraClient.BuildRequest("안녕");
+        var withLoraJson = JsonNode.Parse(await withLoraReq.Content!.ReadAsStringAsync())!.AsObject();
+        AssertTest(withLoraJson["lora"]?[0]?["id"]?.GetValue<int>() == 2
+            && Math.Abs((withLoraJson["lora"]?[0]?["scale"]?.GetValue<double>() ?? 0) - 1.0) < 0.001,
+            "LoraId=2 설정 시 요청 JSON 에 lora=[{id:2,scale:1}] 포함");
+
+        var hostArgs = ChatModelHost.BuildServerArguments(
+            new ChatModelHost.Options(@"C:\app\bin\llama-server.exe", @"C:\app\models\base.gguf")
+            {
+                CacheRamMb = 2048,
+                LoraAdapters = new[] { @"C:\app\lora\rabi_v1.gguf", @"C:\app\lora\rabi_v2.gguf" },
+            },
+            @"C:\app\models\base.gguf",
+            8080,
+            @"C:\app\bin");
+        int cacheIdx = hostArgs.IndexOf("--cache-ram");
+        int loraIdx = hostArgs.IndexOf("--lora-scaled");
+        AssertTest(cacheIdx >= 0 && hostArgs[cacheIdx + 1] == "2048"
+            && loraIdx >= 0 && hostArgs[loraIdx + 1] == "../lora/rabi_v1.gguf:0,../lora/rabi_v2.gguf:0",
+            $"ChatModelHost --cache-ram 및 --lora-scaled 상대경로 생성: {(loraIdx >= 0 ? hostArgs[loraIdx + 1] : "")}");
+
+        if (OperatingSystem.IsWindows())
+        {
+            bool threw = false;
+            try
+            {
+                ChatModelHost.BuildServerArguments(
+                    new ChatModelHost.Options(@"C:\app\bin\llama-server.exe", @"C:\app\models\base.gguf")
+                    {
+                        LoraAdapters = new[] { @"Z:\other\bad.gguf" },
+                    },
+                    @"C:\app\models\base.gguf",
+                    8080,
+                    @"C:\app\bin");
+            }
+            catch (ArgumentException) { threw = true; }
+            AssertTest(threw, "Windows 다른 드라이브 LoRA 경로에 대한 ':' 예외 방어");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+    }
+
+    if (Environment.ExitCode == 0)
+        Console.WriteLine("=== [emotetest] 전체 통과 ===");
+}
+
+static async Task EmoteLive(string[] rawArgs)
+{
+    var flagValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    var positional = new List<string>();
+    for (int i = 0; i < rawArgs.Length; i++)
+    {
+        if (rawArgs[i] is "--emotelive") continue;
+        if (rawArgs[i].StartsWith("--") && i + 1 < rawArgs.Length && !rawArgs[i + 1].StartsWith("--"))
+        {
+            flagValues[rawArgs[i]] = rawArgs[i + 1];
+            i++;
+        }
+        else if (!rawArgs[i].StartsWith("--"))
+        {
+            positional.Add(rawArgs[i]);
+        }
+    }
+
+    int livePort = positional.Count > 0 ? int.Parse(positional[0]) : 8080;
+    string cardPath = positional.Count > 1
+        ? positional[1]
+        : FindRepoFile(Path.Combine("moe", "cards", "라비.txt")) ?? "moe/cards/라비.txt";
+    string charName = flagValues.TryGetValue("--character", out var ch) ? ch : Path.GetFileNameWithoutExtension(cardPath);
+    string storyVer = flagValues.TryGetValue("--version", out var sv) ? sv : "v1";
+    string jsonPath = positional.Count > 2
+        ? positional[2]
+        : Path.Combine(Directory.GetCurrentDirectory(), "relationships", $"{charName}.json");
+
+    var vocab = StateVocab.LoadOrDefault(FindRepoFile(Path.Combine("moe", "format", "state_vocab.json")));
+    string cardText = File.ReadAllText(cardPath, Encoding.UTF8);
+    var liveHttp = ExaChatClient.CreateHttpClient(livePort);
+
+    Console.WriteLine($"[emotelive] 서버 대기 중 (127.0.0.1:{livePort}, character={charName}, json={jsonPath})...");
+    for (int i = 0; ; i++)
+    {
+        try { if ((await liveHttp.GetAsync("health")).IsSuccessStatusCode) break; } catch (HttpRequestException) { }
+        if (i > 120) throw new TimeoutException("llama-server 가 준비되지 않음");
+        await Task.Delay(500);
+    }
+
+    var client = new ExaChatClient(liveHttp, cardText) { MaxTokens = 96, Temperature = 0.7 };
+    var judge = new PreTurnJudge(liveHttp, vocab);
+    using var session = new EmoteChatSession(client, judge, charName, storyVer, jsonPath, vocab);
+    session.StateUpdated += snap =>
+    {
+        Console.WriteLine($"[Pre-Reply] 관계={snap.Stage.Label}(warmth={snap.State.Warmth:F1}, tension={snap.State.Stats.Tension}) | 감정={snap.State.Emotion} | 표정={snap.Expression.Key}({snap.Expression.Label}) | llm={snap.Judge?.LlmUsed}");
+    };
+
+    async Task RunLine(string line)
+    {
+        Console.Write($"{charName}: ");
+        await foreach (var piece in session.StreamTurnAsync(line))
+            Console.Write(piece);
+        Console.WriteLine();
+    }
+
+    if (flagValues.TryGetValue("--turns", out var scripted))
+    {
+        foreach (var t in scripted.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            Console.WriteLine($"플레이어: {t}");
+            await RunLine(t);
+        }
+    }
+    else
+    {
+        Console.WriteLine("대화를 입력하세요 (빈 줄 또는 /exit 종료):");
+        while (true)
+        {
+            Console.Write("플레이어: ");
+            var line = Console.ReadLine();
+            if (string.IsNullOrWhiteSpace(line) || line.Trim() is "/exit" or "/quit") break;
+            await RunLine(line.Trim());
+        }
+    }
+
+    Console.WriteLine($"[저장 완료] {jsonPath}");
+}
+
+sealed class StubLlmHandler : HttpMessageHandler
+{
+    public HttpStatusCode NextJudgeStatus { get; set; } = HttpStatusCode.OK;
+    public string NextJudgeContent { get; set; } = "{}";
+    public string[] NextReplyChunks { get; set; } = { "네!" };
+    public JsonObject? LastJudgeRequest { get; private set; }
+    public JsonObject? LastReplyRequest { get; private set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var raw = request.Content is not null ? await request.Content.ReadAsStringAsync(cancellationToken) : "{}";
+        var body = JsonNode.Parse(raw)!.AsObject();
+        bool stream = body["stream"]?.GetValue<bool>() ?? false;
+
+        if (!stream)
+        {
+            LastJudgeRequest = body;
+            if (NextJudgeStatus != HttpStatusCode.OK)
+                return new HttpResponseMessage(NextJudgeStatus) { Content = new StringContent("error", Encoding.UTF8, "text/plain") };
+
+            var resp = new JsonObject
+            {
+                ["choices"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["message"] = new JsonObject { ["content"] = NextJudgeContent },
+                    }),
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(resp.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+        }
+
+        LastReplyRequest = body;
+        var sse = new StringBuilder();
+        foreach (var piece in NextReplyChunks)
+        {
+            var chunk = new JsonObject
+            {
+                ["choices"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["delta"] = new JsonObject { ["content"] = piece },
+                    }),
+            };
+            sse.Append("data: ").Append(chunk.ToJsonString()).Append("\n\n");
+        }
+        var endChunk = new JsonObject
+        {
+            ["choices"] = new JsonArray(
+                new JsonObject
+                {
+                    ["delta"] = new JsonObject(),
+                    ["finish_reason"] = "stop",
+                }),
+            ["timings"] = new JsonObject
+            {
+                ["cache_n"] = 120,
+                ["prompt_n"] = 24,
+                ["prompt_ms"] = 15.5,
+                ["predicted_n"] = 8,
+                ["predicted_ms"] = 80.0,
+                ["predicted_per_second"] = 100.0,
+            },
+        };
+        sse.Append("data: ").Append(endChunk.ToJsonString()).Append("\n\n");
+        sse.Append("data: [DONE]\n\n");
+
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse.ToString(), Encoding.UTF8, "text/event-stream"),
+        };
+    }
+}
