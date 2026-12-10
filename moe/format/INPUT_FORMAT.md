@@ -11,7 +11,8 @@
 | user (마지막) | `[상태] …` → (선택) `[기억] …` → 대화 줄 | 아래 참고 |
 | assistant | 픽시 대사 | 10~40자, 학습 데이터도 40자 초과 제외(`--max-chars 40`) |
 
-히스토리는 최근 6쌍 (Chatbotmodel `ExaChatClient.MaxHistoryPairs` 와 동일).
+히스토리는 이전 최대 6쌍 + 이번 턴 (Chatbotmodel `ExaChatClient.MaxHistoryPairs` 와 동일).
+system 은 카드 파일을 LF·앞뒤 공백 제거로 읽은 것 (`ExaChatClient` 가 CRLF 를 LF 로 바꾸고 Trim — Windows 체크아웃은 CRLF).
 
 ## 마지막 user 턴
 
@@ -26,6 +27,7 @@
 - `[상태]`: `버전`=적용 중인 LoRA 버전(v1~v4). 조건은 `moe/versions/version_boundaries.tsv` 의 `조건` 열(학습은 그 행, 런타임은 게임 진행으로 고른 행).
 - `[기억]`: 이번 1차 학습 데이터에는 넣지 않는다(지식 그래프 미구축). 지식 그래프를 붙일 때 학습 데이터에도 같은 블록을 넣어 재학습한다.
 - 런타임 채팅에서는 `[장면]`/`[지문]` 없이 `플레이어: <입력>` 한 줄이 기본.
+- 런타임: `ExaChatClient.State = "[상태] 버전=v1"` 로 두고 `AskAsync("플레이어: <입력>")`. `State` 는 보내는 마지막 user 턴 앞에만 붙고 history 에는 남지 않는다.
 
 ## 플레이어 이름
 

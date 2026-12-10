@@ -74,7 +74,7 @@ python moe/scripts/tsv_to_turns.py --check
 
 1. **카드 작성** `cards/<픽시>.txt`: `dataset/episodes/<픽시>/` 를 전부 읽고 TODO 를 채운다. 성격·말투·1인칭·플레이어 호칭은 **대본에서 확인되는 것만**, 대사 인용으로 근거를 남긴다(작업 보고에). 사건·스포일러 사실은 넣지 않는다. 버전 무관 1장. TODO 0개여야 변환기가 돈다.
 2. **화자 정규화**: 그 픽시 이름의 OCR 변형이 보이면 `dataset/speaker_alias.tsv` 에 `ocr<TAB>정규` 로 추가.
-**한 번에 돌리기**: 카드를 쓴 뒤 `python moe/scripts/run_all.py --dry-run` 으로 확인하고 `python moe/scripts/run_all.py`. 아래 3~6단계를 픽시·버전마다 자동으로 하고, 이미 만든 어댑터는 건너뛴다.
+**한 번에 돌리기**: 카드를 쓴 뒤 `python moe/scripts/run_all.py --dry-run` 으로 확인하고 `python moe/scripts/run_all.py`. 아래 3~6단계를 픽시·버전마다 자동으로 하고, GGUF 와 데이터 지문(`saves/lora-gguf/*.sha256`)이 맞는 버전은 건너뛴다 (카드·별칭·대본이 바뀌면 다시 학습, 끝난 버전의 checkpoint-* 는 지움).
 
 3. **데이터 생성** (저장소 루트에서):
    ```

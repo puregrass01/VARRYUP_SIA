@@ -56,6 +56,11 @@ public sealed class ExaChatClient
     public TimeSpan FirstTokenTimeout { get; init; } = TimeSpan.FromMinutes(2);
     /// <summary>응답 조각 사이 최대 공백. 넘으면 서버가 멈춘 것으로 보고 TimeoutException.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// 마지막 user 턴 맨 앞에만 붙이는 블록 (moe: "[상태] 버전=v1", 있으면 뒤에 "\n[기억] …"). history 에는 남기지 않음
+    /// — 학습 데이터(moe/format/INPUT_FORMAT.md)와 같은 위치. null 이면 붙이지 않음(exa).
+    /// </summary>
+    public string? State { get; set; }
 
     /// <summary>마지막 응답의 서버 측 시간 정보 (CacheN = 캐시 재사용 토큰, PromptN = 새로 처리한 토큰).</summary>
     public Timings? LastTimings { get; private set; }
@@ -68,7 +73,7 @@ public sealed class ExaChatClient
     public ExaChatClient(HttpClient http, string systemPrompt)
     {
         _http = http;
-        _system = systemPrompt;
+        _system = systemPrompt.Replace("\r\n", "\n").Trim(); // 학습은 LF + strip(). Windows 체크아웃(autocrlf)이면 카드 파일이 CRLF
     }
 
     /// <summary>응답을 토큰 조각 단위로 흘려보냄. 끝까지 받은 경우에만 이번 턴을 history 에 추가.</summary>
@@ -191,7 +196,7 @@ public sealed class ExaChatClient
     {
         var messages = new JsonArray(Msg("system", _system));
         foreach (var m in _history) messages.Add(m.DeepClone());
-        messages.Add(Msg("user", userText));
+        messages.Add(Msg("user", State is null ? userText : $"{State}\n{userText}"));
         var body = new JsonObject
         {
             ["messages"] = messages,

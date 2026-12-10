@@ -14,7 +14,7 @@
   - 대상 픽시가 연달아 말한 줄 묶음 = assistant 턴 1개 (줄은 공백으로 이음)
   - 그 앞(직전 assistant 턴 이후)의 다른 줄 = user 턴. Player 줄은 "플레이어: …", 다른 화자는 "[장면] 화자: …",
     화자 없는 지문은 "[지문] …". 최근 --ctx 줄만 남김
-  - 마지막 user 턴 맨 앞에만 "[상태] …" 줄 (런타임과 같게). 히스토리는 최근 --hist 쌍
+  - 마지막 user 턴 맨 앞에만 "[상태] …" 줄 (런타임과 같게). 히스토리는 이전 --hist 쌍 + 이번 턴
   - assistant 턴이 --max-chars(기본 40) 를 넘으면 샘플 제외(개수 출력). 응답 길이 10~40자
 """
 import argparse
@@ -72,7 +72,7 @@ def convert(rows, pixie, system, state, ctx_n=6, hist=6, max_chars=40):
         pairs.append((user_text(ctx[-ctx_n:]), reply)); ctx = []
         if len(reply) > max_chars:
             dropped += 1; continue
-        h = pairs[-hist:]
+        h = pairs[-(hist + 1):]  # 이전 hist 쌍 + 이번 턴: ExaChatClient 가 이전 MaxHistoryPairs(6)쌍까지 보냄
         msgs = [{"role": "system", "content": system}]
         for k, (u, a) in enumerate(h):
             msgs.append({"role": "user", "content": f"{state}\n{u}" if k == len(h) - 1 else u})
@@ -96,6 +96,31 @@ def pick_files(pixie, episodes, story_ch_max):
     return files
 
 
+def build(pixie, version, ctx=6, hist=6, max_chars=40):
+    """픽시·버전 1개 → (samples, dropped, files). run_all.py 는 이 결과의 지문으로 다시 학습할지 정한다."""
+    row = next((r for r in read_tsv(HERE / "versions" / "version_boundaries.tsv")
+                if r["픽시"] == pixie and r["버전"] == version), None)
+    if not row:
+        sys.exit(f"version_boundaries.tsv 에 {pixie} {version} 행 없음")
+    card = HERE / "cards" / f"{pixie}.txt"
+    system = card.read_text(encoding="utf-8").strip()
+    if "TODO" in system:
+        sys.exit(f"{card} 에 TODO 가 남아 있음 → 카드부터 완성")
+    episodes = {int(x) for x in row["episodes"].split(",") if x.strip()}
+    state = f"[상태] 버전={version}"
+    alias = load_alias()
+    if version == "v4" and not row["story_ch_max"].strip():
+        sys.exit(f"{pixie} v4 의 story_ch_max(메인 챕터) 미정 → 사용자에게 받기")
+    ch_max = int(row["story_ch_max"]) if version == "v4" else 0
+    samples, dropped, files = [], 0, pick_files(pixie, episodes, ch_max)
+    if not files:
+        sys.exit(f"{pixie} 대본 없음 (moe/dataset/episodes/{pixie}/) → OCR 대기")
+    for p in files:
+        s, d = convert(rows_of(p, alias), pixie, system, state, ctx, hist, max_chars)
+        samples += s; dropped += d
+    return samples, dropped, files
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -108,26 +133,7 @@ def main():
     a = ap.parse_args()
     if a.check:
         return check()
-    row = next((r for r in read_tsv(HERE / "versions" / "version_boundaries.tsv")
-                if r["픽시"] == a.pixie and r["버전"] == a.version), None)
-    if not row:
-        sys.exit(f"version_boundaries.tsv 에 {a.pixie} {a.version} 행 없음")
-    card = HERE / "cards" / f"{a.pixie}.txt"
-    system = card.read_text(encoding="utf-8").strip()
-    if "TODO" in system:
-        sys.exit(f"{card} 에 TODO 가 남아 있음 → 카드부터 완성")
-    episodes = {int(x) for x in row["episodes"].split(",") if x.strip()}
-    state = f"[상태] 버전={a.version}"
-    alias = load_alias()
-    if a.version == "v4" and not row["story_ch_max"].strip():
-        sys.exit(f"{a.pixie} v4 의 story_ch_max(메인 챕터) 미정 → 사용자에게 받기")
-    ch_max = int(row["story_ch_max"]) if a.version == "v4" else 0
-    samples, dropped, files = [], 0, pick_files(a.pixie, episodes, ch_max)
-    if not files:
-        sys.exit(f"{a.pixie} 대본 없음 (moe/dataset/episodes/{a.pixie}/) → OCR 대기")
-    for p in files:
-        s, d = convert(rows_of(p, alias), a.pixie, system, state, a.ctx, a.hist, a.max_chars)
-        samples += s; dropped += d
+    samples, dropped, files = build(a.pixie, a.version, a.ctx, a.hist, a.max_chars)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     name = f"{a.pixie}_{a.version}"
     with open(out / f"{name}.turns.jsonl", "w", encoding="utf-8") as f:
@@ -138,7 +144,8 @@ def main():
     info[name] = {"file_name": f"{name}.turns.jsonl", "formatting": "sharegpt", "columns": {"messages": "messages"},
                   "tags": {"role_tag": "role", "content_tag": "content", "user_tag": "user",
                            "assistant_tag": "assistant", "system_tag": "system"}}
-    info_p.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+    # ASCII 이스케이프: LlamaFactory 가 인코딩 지정 없이 열어서 한국어 Windows(cp949)에서 한글 키가 깨짐 (stage_data.py 와 같음)
+    info_p.write_text(json.dumps(info, ensure_ascii=True, indent=2), encoding="utf-8")
     lens = sorted(len(s["messages"][-1]["content"]) for s in samples) or [0]
     print(f"{name}: files {len(files)}, samples {len(samples)}, dropped(>{a.max_chars}자) {dropped}, "
           f"reply len median {lens[len(lens) // 2]} p90 {lens[int(len(lens) * .9)]}")
@@ -156,6 +163,9 @@ def check():
     assert [x["role"] for x in m] == ["system", "user", "assistant", "user", "assistant", "user", "assistant"]
     assert not m[1]["content"].startswith("[상태]") and m[5]["content"].startswith("[상태]")
     assert m[-1]["content"] == "네"
+    rows = [r for k in range(8) for r in (("Player", f"q{k}"), ("레아스", f"a{k}"))]
+    m = convert(rows, "레아스", "SYS", "[상태] 버전=v1")[0][-1]["messages"]
+    assert len(m) == 1 + 2 * 7 and m[1]["content"] == "플레이어: q1", m  # 이전 6쌍 + 이번 턴 = 런타임 상한과 같게
     print("OK")
 
 

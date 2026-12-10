@@ -9,3 +9,4 @@ csharp/**/bin/
 csharp/**/obj/
 # 빌드 로그: 로컬 경로(Windows 사용자 이름)가 들어 있음
 work/**/*.log
+work/**/*.pid
