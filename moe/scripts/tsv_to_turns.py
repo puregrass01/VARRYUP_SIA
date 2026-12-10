@@ -32,6 +32,23 @@ def read_tsv(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
+def load_state_vocab(path=None):
+    p = Path(path) if path else HERE / "format" / "state_vocab.json"
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def format_state(version, include_emote=False, vocab=None, stage_key=None, emotion=None, expression_key=None):
+    if not include_emote:
+        return f"[상태] 버전={version}"
+    v = vocab if vocab is not None else load_state_vocab()
+    s_key = stage_key or v.get("versionDefaultStage", {}).get(version) or v["stages"][0]["key"]
+    stage = next((s for s in v["stages"] if s["key"] == s_key), v["stages"][0])
+    emo = emotion if emotion in v["emotions"] else v["defaultEmotion"]
+    e_key = expression_key or v["defaultExpression"]
+    expr = next((e for e in v["expressions"] if e["key"] == e_key or e["label"] == e_key), v["expressions"][0])
+    return f"[상태] 버전={version} | 관계={stage['label']} | 감정={emo} | 표정={expr['label']} | 어조={stage['speechTone']}"
+
+
 def load_alias():
     p = HERE / "dataset" / "speaker_alias.tsv"
     return {r["ocr"]: r["정규"] for r in read_tsv(p)} if p.exists() else {}
@@ -96,7 +113,7 @@ def pick_files(pixie, episodes, story_ch_max):
     return files
 
 
-def build(pixie, version, ctx=6, hist=6, max_chars=40):
+def build(pixie, version, ctx=6, hist=6, max_chars=40, include_emote=False):
     """픽시·버전 1개 → (samples, dropped, files). run_all.py 는 이 결과의 지문으로 다시 학습할지 정한다."""
     row = next((r for r in read_tsv(HERE / "versions" / "version_boundaries.tsv")
                 if r["픽시"] == pixie and r["버전"] == version), None)
@@ -107,7 +124,7 @@ def build(pixie, version, ctx=6, hist=6, max_chars=40):
     if "TODO" in system:
         sys.exit(f"{card} 에 TODO 가 남아 있음 → 카드부터 완성")
     episodes = {int(x) for x in row["episodes"].split(",") if x.strip()}
-    state = f"[상태] 버전={version}"
+    state = format_state(version, include_emote=include_emote)
     alias = load_alias()
     if version == "v4" and not row["story_ch_max"].strip():
         sys.exit(f"{pixie} v4 의 story_ch_max(메인 챕터) 미정 → 사용자에게 받기")
@@ -130,10 +147,11 @@ def main():
     ap.add_argument("--ctx", type=int, default=6)
     ap.add_argument("--hist", type=int, default=6)
     ap.add_argument("--max-chars", type=int, default=40)
+    ap.add_argument("--include-emote", action="store_true")
     a = ap.parse_args()
     if a.check:
         return check()
-    samples, dropped, files = build(a.pixie, a.version, a.ctx, a.hist, a.max_chars)
+    samples, dropped, files = build(a.pixie, a.version, a.ctx, a.hist, a.max_chars, include_emote=a.include_emote)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     name = f"{a.pixie}_{a.version}"
     with open(out / f"{name}.turns.jsonl", "w", encoding="utf-8") as f:
@@ -166,6 +184,13 @@ def check():
     rows = [r for k in range(8) for r in (("Player", f"q{k}"), ("레아스", f"a{k}"))]
     m = convert(rows, "레아스", "SYS", "[상태] 버전=v1")[0][-1]["messages"]
     assert len(m) == 1 + 2 * 7 and m[1]["content"] == "플레이어: q1", m  # 이전 6쌍 + 이번 턴 = 런타임 상한과 같게
+    vocab = load_state_vocab()
+    assert len(vocab["stages"]) == 6 and len(vocab["emotions"]) == 10 and len(vocab["expressions"]) == 8
+    assert format_state("v1", False) == "[상태] 버전=v1"
+    st_emote = format_state("v2", True, vocab=vocab)
+    assert st_emote == "[상태] 버전=v2 | 관계=조금 친해짐 | 감정=평온 | 표정=무표정 | 어조=편안하고 장난기 섞어, 호감을 드러내기 시작", st_emote
+    em = convert([("Player", "안녕"), ("레아스", "안녕?")], "레아스", "SYS", st_emote)[0][0]["messages"]
+    assert em[1]["content"] == f"{st_emote}\n플레이어: 안녕", em
     print("OK")
 
 

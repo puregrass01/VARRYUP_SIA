@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "warmthKeys": ["affection", "trust", "chemistry", "comfort", "respect"],
+  "statKeys": ["affection", "trust", "chemistry", "comfort", "respect", "curiosity", "tension"],
+  "statMin": 0,
+  "statMax": 100,
+  "maxEvalDelta": 4,
+  "maxTensionDelta": 6,
+  "tensionHighThreshold": 60,
+  "tensionToneHint": "지금은 긴장·불편함이 있어 차갑고 짧게 반응",
+  "offendedToneHint": "상처받거나 화가 남아 있어 거리감을 두고 반응",
+  "onTheRocksToneHint": "관계가 위태로워 경계심과 서운함이 배어남",
+  "brokenUpToneHint": "관계가 깨진 뒤라 냉담하고 선을 긋는 태도",
+  "onTheRocksWarmthFloor": 25,
+  "onTheRocksTensionCeil": 75,
+  "breakupHardMargin": 12,
+  "breakupScarStep": 5,
+  "breakupScarMax": 15,
+  "reconcileWarmth": 50,
+  "reconcileMaxTension": 35,
+  "attachedWarmthThreshold": 45,
+  "stages": [
+    {
+      "key": "near-strangers",
+      "minWarmth": 0,
+      "label": "처음 만난 사이",
+      "speechTone": "예의 바르고 조심스럽게, 거리감 유지"
+    },
+    {
+      "key": "acquaintances",
+      "minWarmth": 10,
+      "label": "아는 사이",
+      "speechTone": "가볍고 친절하게, 아직은 선을 지킴"
+    },
+    {
+      "key": "warming-up",
+      "minWarmth": 25,
+      "label": "조금 친해짐",
+      "speechTone": "편안하고 장난기 섞어, 호감을 드러내기 시작"
+    },
+    {
+      "key": "getting-close",
+      "minWarmth": 45,
+      "label": "가까운 사이",
+      "speechTone": "친근하고 다정하게, 속마음을 조금씩 열음"
+    },
+    {
+      "key": "close",
+      "minWarmth": 65,
+      "label": "깊은 신뢰",
+      "speechTone": "애정과 믿음이 묻어나게, 따뜻하고 솔직하게"
+    },
+    {
+      "key": "sweethearts",
+      "minWarmth": 82,
+      "label": "특별한 사이",
+      "speechTone": "깊은 애정과 친밀함을 자연스럽게 표현"
+    }
+  ],
+  "versionDefaultStage": {
+    "v1": "near-strangers",
+    "v2": "warming-up",
+    "v3": "getting-close",
+    "v4": "close"
+  },
+  "emotions": ["평온", "기쁨", "설렘", "고마움", "호기심", "서운함", "화남", "경계", "걱정", "질투"],
+  "defaultEmotion": "평온",
+  "expressions": [
+    { "key": "neutral", "label": "무표정" },
+    { "key": "smile", "label": "미소" },
+    { "key": "blush", "label": "수줍음" },
+    { "key": "excited", "label": "신남" },
+    { "key": "shy", "label": "부끄러움" },
+    { "key": "sad", "label": "슬픔" },
+    { "key": "angry", "label": "화남" },
+    { "key": "surprised", "label": "놀람" }
+  ],
+  "defaultExpression": "neutral"
+}
