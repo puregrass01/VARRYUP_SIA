@@ -61,6 +61,10 @@ public sealed class ExaChatClient
     /// — 학습 데이터(moe/format/INPUT_FORMAT.md)와 같은 위치. null 이면 붙이지 않음(exa).
     /// </summary>
     public string? State { get; set; }
+    /// <summary>요청에 적용할 LoRA 어댑터 ID (null 이면 lora 필드 생략; 빈 배열 전송 금지).</summary>
+    public int? LoraId { get; set; }
+    /// <summary>적용할 LoRA 어댑터의 배율.</summary>
+    public double LoraScale { get; set; } = 1.0;
 
     /// <summary>마지막 응답의 서버 측 시간 정보 (CacheN = 캐시 재사용 토큰, PromptN = 새로 처리한 토큰).</summary>
     public Timings? LastTimings { get; private set; }
@@ -170,6 +174,10 @@ public sealed class ExaChatClient
             ["max_tokens"] = 1,
             ["cache_prompt"] = true,
         };
+        if (LoraId is int loraId)
+        {
+            body["lora"] = new JsonArray(new JsonObject { ["id"] = loraId, ["scale"] = LoraScale });
+        }
         using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         try
         {
@@ -192,7 +200,24 @@ public sealed class ExaChatClient
 
     public void Reset() => _history.Clear();
 
-    HttpRequestMessage BuildRequest(string userText)
+    /// <summary>최근 maxPairs 쌍의 대화 기록을 (role, content) 목록으로 반환.</summary>
+    public IReadOnlyList<(string Role, string Content)> GetRecentHistory(int maxPairs)
+    {
+        if (maxPairs <= 0 || _history.Count == 0) return Array.Empty<(string, string)>();
+        int take = Math.Min(_history.Count, maxPairs * 2);
+        int start = _history.Count - take;
+        var list = new List<(string, string)>(take);
+        for (int i = start; i < _history.Count; i++)
+        {
+            var obj = _history[i];
+            var role = obj["role"]?.GetValue<string>() ?? "";
+            var content = obj["content"]?.GetValue<string>() ?? "";
+            list.Add((role, content));
+        }
+        return list;
+    }
+
+    internal HttpRequestMessage BuildRequest(string userText)
     {
         var messages = new JsonArray(Msg("system", _system));
         foreach (var m in _history) messages.Add(m.DeepClone());
@@ -206,6 +231,10 @@ public sealed class ExaChatClient
             ["temperature"] = Temperature,
             ["cache_prompt"] = CachePrompt,
         };
+        if (LoraId is int loraId)
+        {
+            body["lora"] = new JsonArray(new JsonObject { ["id"] = loraId, ["scale"] = LoraScale });
+        }
         return new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),

@@ -37,6 +37,10 @@ public sealed class ChatModelHost : IAsyncDisposable
         public TimeSpan StartTimeout { get; init; } = TimeSpan.FromMinutes(2);
         /// <summary>엔진 로그를 남길 파일 (null 이면 최근 줄만 메모리에 보관).</summary>
         public string? LogPath { get; init; }
+        /// <summary>프롬프트 캐시 메모리 상한(MiB). null 이면 llama-server 기본값 사용.</summary>
+        public int? CacheRamMb { get; init; }
+        /// <summary>기동 시 scale 0 으로 등록할 LoRA 어댑터 경로 목록 (--lora-scaled).</summary>
+        public IReadOnlyList<string>? LoraAdapters { get; init; }
     }
 
     readonly Options _options;
@@ -114,6 +118,7 @@ public sealed class ChatModelHost : IAsyncDisposable
 
     void StartProcess()
     {
+        var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(_options.EnginePath))!; // 엔진 DLL(ggml, CUDA) 위치
         var psi = new ProcessStartInfo(_options.EnginePath)
         {
             UseShellExecute = false,
@@ -122,20 +127,10 @@ public sealed class ChatModelHost : IAsyncDisposable
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,             // 기본(cp949)으로 읽으면 한글 로그가 깨짐
             StandardErrorEncoding = Encoding.UTF8,
-            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(_options.EnginePath))!, // 엔진 DLL(ggml, CUDA) 위치
+            WorkingDirectory = workingDirectory,
         };
-        foreach (var arg in new[]
-        {
-            "-m", _modelFullPath,                               // 이 모델 하나만 서비스
-            "--host", "127.0.0.1", "--port", _port.ToString(),
-            "--jinja", "--no-reasoning-preserve",               // 학습 형식과 같은 프롬프트 (검증된 설정)
-            "--override-kv", "tokenizer.ggml.add_bos_token=bool:false", // 학습(LF qwen3 템플릿)엔 BOS 없음. 없으면 매 요청 앞에 <|begin_of_text|> 1토큰이 붙음
-            "-c", _options.ContextSize.ToString(), "-np", "1",
-            "-ngl", _options.UseGpu ? "all" : "0",
-            "--no-ui",                                          // 내장 웹 채팅 화면 끔: 이 앱만 모델 사용
-            "--sleep-idle-seconds", _options.IdleSleepSeconds.ToString(),
-        }) psi.ArgumentList.Add(arg);
-        if (!_options.UseGpu) { psi.ArgumentList.Add("--cache-reuse"); psi.ArgumentList.Add("8"); } // CPU: 직전 응답 재처리 비용 줄임
+        foreach (var arg in BuildServerArguments(_options, _modelFullPath, _port, workingDirectory))
+            psi.ArgumentList.Add(arg);
         psi.Environment["LLAMA_API_KEY"] = _apiKey;             // 명령줄 대신 환경 변수: 다른 프로세스에 키가 보이지 않음
 
         lock (_logLock)
@@ -153,6 +148,49 @@ public sealed class ChatModelHost : IAsyncDisposable
         KillOnExitJob.Add(p);                                   // 앱이 죽으면 엔진도 같이 종료
         p.BeginOutputReadLine();                                // 출력을 계속 비워야 파이프가 차서 엔진이 멈추지 않음
         p.BeginErrorReadLine();
+    }
+
+    internal static List<string> BuildServerArguments(Options options, string modelFullPath, int port, string workingDirectory)
+    {
+        var args = new List<string>
+        {
+            "-m", modelFullPath,                               // 이 모델 하나만 서비스
+            "--host", "127.0.0.1", "--port", port.ToString(),
+            "--jinja", "--no-reasoning-preserve",               // 학습 형식과 같은 프롬프트 (검증된 설정)
+            "--override-kv", "tokenizer.ggml.add_bos_token=bool:false", // 학습(LF qwen3 템플릿)엔 BOS 없음. 없으면 매 요청 앞에 <|begin_of_text|> 1토큰이 붙음
+            "-c", options.ContextSize.ToString(), "-np", "1",
+            "-ngl", options.UseGpu ? "all" : "0",
+            "--no-ui",                                          // 내장 웹 채팅 화면 끔: 이 앱만 모델 사용
+            "--sleep-idle-seconds", options.IdleSleepSeconds.ToString(),
+        };
+        if (!options.UseGpu) { args.Add("--cache-reuse"); args.Add("8"); } // CPU: 직전 응답 재처리 비용 줄임
+        if (options.CacheRamMb is int cacheRam)
+        {
+            args.Add("--cache-ram");
+            args.Add(cacheRam.ToString());
+        }
+        if (options.LoraAdapters is { Count: > 0 } loras)
+        {
+            var entries = new List<string>(loras.Count);
+            var wdFull = Path.GetFullPath(workingDirectory);
+            foreach (var rawPath in loras)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                var rel = Path.IsPathRooted(rawPath)
+                    ? Path.GetRelativePath(wdFull, Path.GetFullPath(rawPath))
+                    : rawPath;
+                rel = rel.Replace('\\', '/');
+                if (rel.Contains(':'))
+                    throw new ArgumentException($"--lora-scaled 상대 경로에 ':' 를 포함할 수 없음 (다른 드라이브일 수 있음): {rawPath}");
+                entries.Add($"{rel}:0");
+            }
+            if (entries.Count > 0)
+            {
+                args.Add("--lora-scaled");
+                args.Add(string.Join(",", entries));
+            }
+        }
+        return args;
     }
 
     async Task WaitUntilReadyAsync(CancellationToken ct)
