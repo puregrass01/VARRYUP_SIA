@@ -107,17 +107,29 @@ public sealed record RelationshipState(
 
     public StageDefinition GetStage(StateVocab vocab) => vocab.ResolveStage(Warmth);
 
-    public static RelationshipState CreateInitial(string characterId, string storyVersion, StateVocab vocab) => new(
-        SchemaVersion: vocab.SchemaVersion,
-        CharacterId: characterId,
-        StoryVersion: string.IsNullOrWhiteSpace(storyVersion) ? "v1" : storyVersion,
-        Stats: RelationshipStats.Default.ClampAll(vocab.StatMin, vocab.StatMax),
-        Emotion: vocab.DefaultEmotion,
-        Expression: vocab.DefaultExpression,
-        Flags: new RelationshipFlags(),
-        TurnCount: 0,
-        LastNote: "",
-        UpdatedAtUtc: DateTimeOffset.UtcNow);
+    /// <summary>
+    /// 새 관계: 친밀도 5축을 버전의 기본 단계(state_vocab.json versionDefaultStage) 하한에서 시작
+    /// → tsv_to_turns.py --include-emote 학습 태그와 같은 단계 (v1 처음 만난 사이, v2 조금 친해짐 …).
+    /// </summary>
+    public static RelationshipState CreateInitial(string characterId, string storyVersion, StateVocab vocab)
+    {
+        var version = string.IsNullOrWhiteSpace(storyVersion) ? "v1" : storyVersion;
+        var d = RelationshipStats.Default;
+        int seed = vocab.VersionDefaultStage.TryGetValue(version, out var key) && vocab.FindStage(key) is { } stage
+            ? Math.Max(d.Affection, (int)Math.Ceiling(stage.MinWarmth))
+            : d.Affection;
+        return new(
+            SchemaVersion: vocab.SchemaVersion,
+            CharacterId: characterId,
+            StoryVersion: version,
+            Stats: (d with { Affection = seed, Trust = seed, Chemistry = seed, Comfort = seed, Respect = seed }).ClampAll(vocab.StatMin, vocab.StatMax),
+            Emotion: vocab.DefaultEmotion,
+            Expression: vocab.DefaultExpression,
+            Flags: new RelationshipFlags(),
+            TurnCount: 0,
+            LastNote: "",
+            UpdatedAtUtc: DateTimeOffset.UtcNow);
+    }
 
     public RelationshipState ApplyTurn(
         RelationshipDelta rawDelta,

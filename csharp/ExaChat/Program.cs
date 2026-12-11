@@ -256,13 +256,19 @@ static async Task EmoteTest()
         && vocab.Stages[i].Label == def.Stages[i].Label
         && vocab.Stages[i].SpeechTone == def.Stages[i].SpeechTone)
         && vocab.Emotions.SequenceEqual(def.Emotions)
-        && vocab.Expressions.Select(e => e.Key).SequenceEqual(def.Expressions.Select(e => e.Key));
-    AssertTest(parity, "state_vocab.json 과 StateVocab.Default 완전 일치");
+        && vocab.Expressions.Select(e => e.Key).SequenceEqual(def.Expressions.Select(e => e.Key))
+        && vocab.Reactions.Count == def.Reactions.Count
+        && vocab.Reactions.Zip(def.Reactions).All(p => p.First == p.Second);  // record 값 비교 (key·설명·예시·델타·감정·표정·정규식)
+    AssertTest(parity, "state_vocab.json 과 StateVocab.Default 완전 일치 (reactions 포함)");
 
     // 2. 7-dim math & 6-stage thresholds
     var s0 = RelationshipState.CreateInitial("라비", "v1", vocab);
     AssertTest(Math.Abs(s0.Warmth - 5.0) < 0.001 && s0.GetStage(vocab).Key == "near-strangers",
         "초기 warmth=5.0 및 단계=near-strangers");
+    // tsv_to_turns.py --check 의 같은 문자열: 학습 태그(--include-emote) = 새 v2 관계의 런타임 [상태]
+    var v2Prompt = RelationshipState.CreateInitial("라비", "v2", vocab).FormatPromptState(vocab);
+    AssertTest(v2Prompt == "[상태] 버전=v2 | 관계=조금 친해짐 | 감정=평온 | 표정=무표정 | 어조=편안하고 장난기 섞어, 호감을 드러내기 시작",
+        $"새 v2 관계의 [상태] = Python 학습 태그와 동일: {v2Prompt}");
 
     var sClamped = s0.ApplyTurn(new RelationshipDelta(99, 99, 99, 99, 99, 99, 99), 3, "기쁨", "smile", "과다 델타 테스트", vocab);
     AssertTest(sClamped.Stats.Affection == 9 && sClamped.Stats.Curiosity == 14 && sClamped.Stats.Tension == 6,
@@ -309,6 +315,27 @@ static async Task EmoteTest()
     scarred = scarred.ApplyTurn(new RelationshipDelta(Tension: 4), -1, "경계", "sad", "재갈등", vocab);
     AssertTest(scarred.Flags.OnTheRocks, "흉터 적용으로 낮아진 tensionCeil(70)에서 재차 OnTheRocks 진입");
 
+    // 회귀: 옛 판정기는 모든 발화에 engagement=-3 을 내 OnTheRocks 중 어떤 말이든 즉시 결별시켰음. 일상 반응은 결별시키지 않아야 함
+    var daily = vocab.FindReaction("일상")!;
+    var calm = rocked.ApplyTurn(daily.Delta, daily.Engagement, daily.Emotion, daily.Expression, daily.Key, vocab, isHostile: false);
+    AssertTest(calm.Flags.OnTheRocks && !calm.Flags.BrokenUp, "OnTheRocks 중 일상 발화는 결별로 넘어가지 않음");
+
+    // 판정 결합 규칙 (규칙 신호 vs LLM 분류)
+    var judgeOnly = new PreTurnJudge(new HttpClient(), vocab);
+    AssertTest(judgeOnly.Prescreen("미안한데 꺼져")?.Key == "적대" && judgeOnly.Prescreen("선물 가져왔어")?.Key == "선물"
+        && judgeOnly.Prescreen("오늘 날씨 좋다") is null, "규칙 프리스크린: 부정 우선(미안한데 꺼져=적대), 선물, 무매치");
+    var d1 = judgeOnly.Decide(vocab.FindReaction("사과"), vocab.FindReaction("무시")!, "서운함", "sad");
+    AssertTest(d1.Category == "사과" && d1.Delta.Tension < 0, "긍정 규칙(사과)을 LLM 이 부정(무시)으로 뒤집으면 규칙 우선");
+    var d2 = judgeOnly.Decide(null, vocab.FindReaction("선물")!, "평온", "neutral");
+    AssertTest(d2.Emotion == "고마움" && d2.Expression == "smile" && d2.Delta.Affection > 0, "LLM 이 기본 감정·표정을 내면 반응표 기본값(선물=고마움/smile)");
+    var d3 = judgeOnly.Decide(null, vocab.FindReaction("무시")!, "기쁨", "smile");
+    AssertTest(d3.Emotion == "서운함" && d3.Expression == "sad" && !d3.IsHostile, "부정 반응에 붙은 긍정 감정·표정은 반응표 값으로 교체");
+    var d4 = judgeOnly.Decide(null, vocab.FindReaction("위로")!, "걱정", "sad");
+    AssertTest(d4.Emotion == "걱정" && d4.Expression == "sad" && d4.Note == "위로", "긍정 반응의 LLM 감정(걱정/sad)은 유지, note=분류");
+    AssertTest(judgeOnly.Parse("{\"category\":\"없는분류\",\"emotion\":\"기쁨\",\"expression\":\"smile\"}") is null
+        && judgeOnly.Parse("<think>x</think>{\"category\":\"칭찬\",\"emotion\":\"이상한값\",\"expression\":\"??\"}") is { Reaction.Key: "칭찬", Emotion: "평온", Expression: "neutral" },
+        "판정 JSON 파싱: 모르는 분류는 무효, 모르는 감정·표정은 기본값");
+
     // 4. Prompt format & no-number invariant
     var promptPlain = sClamped.FormatPromptState(vocab);
     AssertTest(promptPlain.StartsWith("[상태] 버전=v1 | 관계=처음 만난 사이 | 감정=기쁨 | 표정=미소 | 어조="),
@@ -341,7 +368,7 @@ static async Task EmoteTest()
         stub.NextJudgeStatus = HttpStatusCode.OK;
         stub.NextJudgeContent =
             "<think>유저가 반갑게 인사함</think>\n```json\n" +
-            "{\"engagement\":2,\"affectionDelta\":3,\"trustDelta\":2,\"chemistryDelta\":2,\"comfortDelta\":2,\"respectDelta\":1,\"curiosityDelta\":2,\"tensionDelta\":0,\"emotion\":\"설렘\",\"expression\":\"smile\",\"note\":\"따뜻한 첫인사\"}\n" +
+            "{\"category\":\"호감표현\",\"emotion\":\"설렘\",\"expression\":\"smile\"}\n" +
             "```";
         stub.NextReplyChunks = new[] { "어머, ", "반가워요 마스터!" };
 
@@ -358,10 +385,16 @@ static async Task EmoteTest()
 
         var judgeReq = stub.LastJudgeRequest!;
         var replyReq = stub.LastReplyRequest!;
-        AssertTest(judgeReq["cache_prompt"]?.GetValue<bool>() == false
+        var judgeSchema = judgeReq["response_format"]?["json_schema"]?["schema"];
+        var judgeMsgs = judgeReq["messages"]!.AsArray();
+        AssertTest(judgeReq["stream"]?.GetValue<bool>() == false
             && judgeReq["response_format"]?["type"]?.GetValue<string>() == "json_schema"
-            && Math.Abs((judgeReq["temperature"]?.GetValue<double>() ?? -1) - 0) < 0.001,
-            "PreTurnJudge 요청이 cache_prompt=false, json_schema, temperature=0 사용");
+            && judgeSchema?["properties"]?["category"]?["enum"]?.AsArray().Count == vocab.Reactions.Count
+            && judgeSchema?["properties"]?.AsObject().Count == 3
+            && Math.Abs((judgeReq["temperature"]?.GetValue<double>() ?? -1) - 0) < 0.001
+            && judgeMsgs.Count == 1 + 2 * vocab.Reactions.Count + 1
+            && judgeMsgs[^1]!["content"]!.GetValue<string>().EndsWith("플레이어: 오늘 반가웠어!"),
+            "PreTurnJudge 요청: 분류 스키마(category/emotion/expression), temperature=0, 반응표 소수 예시 + 이번 발화");
         var replyMsgs = replyReq["messages"]!.AsArray();
         AssertTest(replyMsgs[0]!["content"]!.GetValue<string>() == "SYS_CARD"
             && replyMsgs[^1]!["content"]!.GetValue<string>().StartsWith("[상태] 버전=v1 | 관계=처음 만난 사이 | 감정=설렘 | 표정=미소")
@@ -384,32 +417,38 @@ static async Task EmoteTest()
         File.WriteAllText(jsonPath, savedObj.ToJsonString(), new UTF8Encoding(false));
 
         stub.NextJudgeContent =
-            "{\"engagement\":1,\"affectionDelta\":0,\"trustDelta\":0,\"chemistryDelta\":0,\"comfortDelta\":0,\"respectDelta\":0,\"curiosityDelta\":0,\"tensionDelta\":0,\"emotion\":\"기쁨\",\"expression\":\"blush\",\"note\":\"유지\"}";
+            "{\"category\":\"일상\",\"emotion\":\"기쁨\",\"expression\":\"blush\"}";
         var afterExternalEdit = await session.SendTurnAsync("오랜만이야");
         AssertTest(afterExternalEdit.Snapshot.Stage.Key == "sweethearts" && afterExternalEdit.Snapshot.State.Warmth >= 82,
             $"외부 JSON 수동 편집 후 즉시 재계산 반영 (stage={afterExternalEdit.Snapshot.Stage.Key}, warmth={afterExternalEdit.Snapshot.State.Warmth:F1})");
 
         // 5c. Sycophantic LLM vs hostility floor override
         stub.NextJudgeContent =
-            "{\"engagement\":2,\"affectionDelta\":3,\"trustDelta\":2,\"chemistryDelta\":1,\"comfortDelta\":2,\"respectDelta\":2,\"curiosityDelta\":0,\"tensionDelta\":0,\"emotion\":\"기쁨\",\"expression\":\"smile\",\"note\":\"좋은 말\"}";
+            "{\"category\":\"칭찬\",\"emotion\":\"기쁨\",\"expression\":\"smile\"}";
+        int tensionBefore = afterExternalEdit.Snapshot.State.Stats.Tension;
         var hostileResult = await session.SendTurnAsync("너 진짜 귀찮게 굴지 마");
-        AssertTest(hostileResult.Snapshot.State.Stats.Tension >= 4
+        AssertTest(hostileResult.Snapshot.State.Stats.Tension == tensionBefore + 6
             && hostileResult.Snapshot.State.Emotion == "화남"
             && hostileResult.Snapshot.Expression.Key == "angry"
-            && hostileResult.Snapshot.State.Flags.Offended,
-            "적대 발화 시 아첨성 LLM 응답을 덮어쓰는 hostility floor 동작 확인");
+            && hostileResult.Snapshot.State.Flags.Offended
+            && hostileResult.Snapshot.Judge is { Category: "적대", Note: "적대 (규칙)" },
+            "적대 발화 시 아첨성 LLM 분류(칭찬)를 규칙(적대)이 덮어씀");
 
         // 5d. Judge HTTP 500 & invalid JSON fail-safe
         stub.NextJudgeStatus = HttpStatusCode.InternalServerError;
         var err500Result = await session.SendTurnAsync("미안해 아까는 심했어");
-        AssertTest(err500Result.Snapshot.Judge is { LlmUsed: false } && err500Result.Reply == "어머, 반가워요 마스터!",
-            "Judge HTTP 500 실패 시 규칙 폴백 및 정상 응답 스트리밍");
+        AssertTest(err500Result.Snapshot.Judge is { LlmUsed: false, Category: "사과" }
+            && err500Result.Snapshot.State.Stats.Tension == tensionBefore + 6 - 4
+            && err500Result.Reply == "어머, 반가워요 마스터!",
+            "Judge HTTP 500 실패 시 규칙(사과, 긴장 -4) 폴백 및 정상 응답 스트리밍");
 
         stub.NextJudgeStatus = HttpStatusCode.OK;
         stub.NextJudgeContent = "not valid json at all";
         var badJsonResult = await session.SendTurnAsync("오늘 실험 어땠어?");
-        AssertTest(badJsonResult.Snapshot.Judge is { LlmUsed: false } && badJsonResult.Reply == "어머, 반가워요 마스터!",
-            "Judge 잘못된 JSON 응답 시 예외 없이 폴백 및 정상 응답 스트리밍");
+        AssertTest(badJsonResult.Snapshot.Judge is { LlmUsed: false, Category: null }
+            && badJsonResult.Snapshot.State.Stats == err500Result.Snapshot.State.Stats
+            && badJsonResult.Reply == "어머, 반가워요 마스터!",
+            "Judge 잘못된 JSON + 규칙 무매치 시 상태 변화 없이 폴백 및 정상 응답 스트리밍");
 
         // 6. ExaChatClient LoRA field & ChatModelHost.BuildServerArguments
         var loraClient = new ExaChatClient(stubHttp, "SYS");
@@ -510,17 +549,26 @@ static async Task EmoteLive(string[] rawArgs)
     var client = new ExaChatClient(liveHttp, cardText) { MaxTokens = 96, Temperature = 0.7 };
     var judge = new PreTurnJudge(liveHttp, vocab);
     using var session = new EmoteChatSession(client, judge, charName, storyVer, jsonPath, vocab);
+    var turnClock = new Stopwatch();
     session.StateUpdated += snap =>
     {
-        Console.WriteLine($"[Pre-Reply] 관계={snap.Stage.Label}(warmth={snap.State.Warmth:F1}, tension={snap.State.Stats.Tension}) | 감정={snap.State.Emotion} | 표정={snap.Expression.Key}({snap.Expression.Label}) | llm={snap.Judge?.LlmUsed}");
+        Console.WriteLine($"[Pre-Reply {turnClock.Elapsed.TotalMilliseconds:F0}ms] 분류={snap.Judge?.Category ?? "-"} | 관계={snap.Stage.Label}(warmth={snap.State.Warmth:F1}, tension={snap.State.Stats.Tension}) | 감정={snap.State.Emotion} | 표정={snap.Expression.Key}({snap.Expression.Label}) | llm={snap.Judge?.LlmUsed}{(snap.Judge?.Error is { } e ? $" ({e})" : "")}");
     };
 
     async Task RunLine(string line)
     {
-        Console.Write($"{charName}: ");
+        turnClock.Restart();
+        double firstMs = -1;
+        var sb = new StringBuilder();
         await foreach (var piece in session.StreamTurnAsync(line))
-            Console.Write(piece);
-        Console.WriteLine();
+        {
+            if (firstMs < 0) firstMs = turnClock.Elapsed.TotalMilliseconds;
+            sb.Append(piece);
+        }
+        var t = client.LastTimings;
+        Console.WriteLine($"{charName}: {sb.ToString().Trim()}");
+        // 캐시 재사용이 system 카드보다 길면 판정 호출 뒤에도 메인 대화 KV 가 복원된 것 (단일 슬롯 + --cache-ram)
+        Console.WriteLine($"    (첫 토큰 {firstMs:F0}ms · 본 응답 캐시 재사용 {t?.CacheN} / 새로 처리 {t?.PromptN})");
     }
 
     if (flagValues.TryGetValue("--turns", out var scripted))

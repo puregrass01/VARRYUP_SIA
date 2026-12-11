@@ -75,5 +75,15 @@
     { "key": "angry", "label": "화남" },
     { "key": "surprised", "label": "놀람" }
   ],
-  "defaultExpression": "neutral"
+  "defaultExpression": "neutral",
+  "reactions": [
+    { "key": "일상", "description": "평범한 인사·질문·잡담", "example": "오늘 뭐 했어?", "engagement": 0, "delta": { "comfort": 1, "curiosity": 1 }, "emotion": "평온", "expression": "neutral" },
+    { "key": "칭찬", "description": "능력·외모·행동을 칭찬", "example": "너 정말 똑똑하다!", "engagement": 2, "delta": { "affection": 2, "chemistry": 1, "respect": 2 }, "emotion": "기쁨", "expression": "smile", "pattern": "잘했|최고|멋져|대단|똑똑|귀여워|예뻐" },
+    { "key": "호감표현", "description": "좋아한다·보고 싶다 등 애정 표현", "example": "나 너랑 있으면 행복해", "engagement": 2, "delta": { "affection": 3, "chemistry": 2 }, "emotion": "설렘", "expression": "blush", "pattern": "좋아해|사랑해|보고\\s*싶" },
+    { "key": "선물", "description": "무언가를 주거나 가져옴", "example": "이거 너 주려고 사 왔어", "engagement": 2, "delta": { "affection": 2, "trust": 1, "comfort": 1 }, "emotion": "고마움", "expression": "smile", "pattern": "선물" },
+    { "key": "위로", "description": "걱정·공감·응원·감사, 고민을 털어놓음", "example": "요즘 힘들지? 내가 도와줄게", "engagement": 1, "delta": { "trust": 2, "comfort": 2, "tension": -1 }, "emotion": "고마움", "expression": "smile", "pattern": "고마워|고맙|감사해" },
+    { "key": "사과", "description": "미안함을 표현", "example": "미안, 내가 잘못했어", "engagement": 1, "delta": { "trust": 1, "comfort": 1, "tension": -4 }, "emotion": "평온", "expression": "shy", "pattern": "미안|죄송|잘못했|화\\s*풀어|\\bsorry\\b" },
+    { "key": "무시", "description": "무관심·귀찮아함·냉담", "example": "됐어, 관심 없어", "engagement": -2, "delta": { "affection": -1, "comfort": -2, "tension": 3 }, "emotion": "서운함", "expression": "sad" },
+    { "key": "적대", "description": "욕설·모욕·위협", "example": "바보야, 저리 가", "engagement": -3, "delta": { "affection": -2, "comfort": -3, "respect": -3, "tension": 6 }, "emotion": "화남", "expression": "angry", "pattern": "꺼져|닥쳐|귀찮게\\s*굴지\\s*마|짜증\\s*나|진짜\\s*싫어|죽어|최악이야|역겨워|바보|멍청|쓸모\\s*없|시발|씨발|병신|\\bfuck\\s*(you|off)\\b|\\bshut\\s*up\\b|\\bhate\\s*you\\b|\\bidiot\\b|\\bworthless\\b" }
+  ]
 }

@@ -11,6 +11,19 @@ public sealed record StageDefinition(string Key, double MinWarmth, string Label,
 public sealed record ExpressionDefinition(string Key, string Label);
 
 /// <summary>
+/// 발화 유형 1개: Pre-Reply 판정기(LLM)는 유형만 고르고, 스탯 변화량·기본 감정/표정은 이 표가 정한다.
+/// Example 은 판정기 소수 예시(few-shot), Pattern 은 0ms 규칙 프리스크린 정규식(없으면 LLM 전용).
+/// </summary>
+public sealed record ReactionDefinition(
+    string Key, string Description, string Example, int Engagement,
+    RelationshipDelta Delta, string Emotion, string Expression, string? Pattern)
+{
+    // 정적 Regex.IsMatch 는 패턴을 내부 캐시(Regex.CacheSize 기본 15)에 두므로 반응 수가 그 이하면 매 턴 재컴파일 없음
+    public bool Matches(string text) => Pattern is { Length: > 0 } p
+        && System.Text.RegularExpressions.Regex.IsMatch(text, p, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+}
+
+/// <summary>
 /// Python(moe/format/state_vocab.json)과 C# 런타임이 공유하는 관계 단계·감정·표정 닫힌 어휘 및 임계치.
 /// 파일이 없으면 내장 기본값(<see cref="Default"/>)으로 동작한다.
 /// </summary>
@@ -40,6 +53,7 @@ public sealed class StateVocab
     public string DefaultEmotion { get; }
     public IReadOnlyList<ExpressionDefinition> Expressions { get; }
     public string DefaultExpression { get; }
+    public IReadOnlyList<ReactionDefinition> Reactions { get; }
 
     readonly HashSet<string> _emotionSet;
     readonly Dictionary<string, ExpressionDefinition> _exprByKey;
@@ -71,9 +85,11 @@ public sealed class StateVocab
         IReadOnlyList<string> emotions,
         string defaultEmotion,
         IReadOnlyList<ExpressionDefinition> expressions,
-        string defaultExpression)
+        string defaultExpression,
+        IReadOnlyList<ReactionDefinition> reactions)
     {
         if (stages.Count == 0) throw new ArgumentException("stages cannot be empty");
+        if (reactions.Count == 0) throw new ArgumentException("reactions cannot be empty");
         if (emotions.Count == 0) throw new ArgumentException("emotions cannot be empty");
         if (expressions.Count == 0) throw new ArgumentException("expressions cannot be empty");
 
@@ -112,6 +128,15 @@ public sealed class StateVocab
             _exprByLabel[e.Label] = e;
         }
         DefaultExpression = _exprByKey.ContainsKey(defaultExpression) ? _exprByKey[defaultExpression].Key : expressions[0].Key;
+        // 반응표의 감정·표정도 닫힌 어휘로 맞춤 (편집 오타가 JSON 에 새 값으로 저장되지 않게)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var normalized = new List<ReactionDefinition>(reactions.Count);
+        foreach (var r in reactions)
+        {
+            if (!seen.Add(r.Key)) throw new ArgumentException($"reactions key 중복: {r.Key}");
+            normalized.Add(r with { Emotion = NormalizeEmotion(r.Emotion), Expression = NormalizeExpression(r.Expression).Key });
+        }
+        Reactions = normalized;
     }
 
     static StateVocab CreateDefault() => new(
@@ -162,7 +187,23 @@ public sealed class StateVocab
             new("angry", "화남"),
             new("surprised", "놀람"),
         },
-        defaultExpression: "neutral");
+        defaultExpression: "neutral",
+        reactions: new ReactionDefinition[]
+        {
+            new("일상", "평범한 인사·질문·잡담", "오늘 뭐 했어?", 0, new(Comfort: 1, Curiosity: 1), "평온", "neutral", null),
+            new("칭찬", "능력·외모·행동을 칭찬", "너 정말 똑똑하다!", 2, new(Affection: 2, Chemistry: 1, Respect: 2), "기쁨", "smile",
+                @"잘했|최고|멋져|대단|똑똑|귀여워|예뻐"),
+            new("호감표현", "좋아한다·보고 싶다 등 애정 표현", "나 너랑 있으면 행복해", 2, new(Affection: 3, Chemistry: 2), "설렘", "blush",
+                @"좋아해|사랑해|보고\s*싶"),
+            new("선물", "무언가를 주거나 가져옴", "이거 너 주려고 사 왔어", 2, new(Affection: 2, Trust: 1, Comfort: 1), "고마움", "smile", @"선물"),
+            new("위로", "걱정·공감·응원·감사, 고민을 털어놓음", "요즘 힘들지? 내가 도와줄게", 1, new(Trust: 2, Comfort: 2, Tension: -1), "고마움", "smile",
+                @"고마워|고맙|감사해"),
+            new("사과", "미안함을 표현", "미안, 내가 잘못했어", 1, new(Trust: 1, Comfort: 1, Tension: -4), "평온", "shy",
+                @"미안|죄송|잘못했|화\s*풀어|\bsorry\b"),
+            new("무시", "무관심·귀찮아함·냉담", "됐어, 관심 없어", -2, new(Affection: -1, Comfort: -2, Tension: 3), "서운함", "sad", null),
+            new("적대", "욕설·모욕·위협", "바보야, 저리 가", -3, new(Affection: -2, Comfort: -3, Respect: -3, Tension: 6), "화남", "angry",
+                @"꺼져|닥쳐|귀찮게\s*굴지\s*마|짜증\s*나|진짜\s*싫어|죽어|최악이야|역겨워|바보|멍청|쓸모\s*없|시발|씨발|병신|\bfuck\s*(you|off)\b|\bshut\s*up\b|\bhate\s*you\b|\bidiot\b|\bworthless\b"),
+        });
 
     public static StateVocab LoadOrDefault(string? path)
     {
@@ -236,6 +277,29 @@ public sealed class StateVocab
         }
         if (expressions.Count == 0) throw new InvalidDataException($"state_vocab missing expressions: {path}");
 
+        var reactions = new List<ReactionDefinition>();
+        if (root["reactions"] is JsonArray reactArr)
+        {
+            foreach (var item in reactArr)
+            {
+                if (item is not JsonObject ro) continue;
+                var key = StrOr(ro, "key", "");
+                if (string.IsNullOrEmpty(key)) continue;
+                var dl = ro["delta"] as JsonObject ?? new JsonObject();
+                var pattern = ro["pattern"] is JsonValue pv && pv.TryGetValue<string>(out var ps) && !string.IsNullOrWhiteSpace(ps) ? ps : null;
+                if (pattern is not null)
+                {
+                    try { _ = new System.Text.RegularExpressions.Regex(pattern); }
+                    catch (ArgumentException ex) { throw new InvalidDataException($"state_vocab reactions[{key}].pattern 정규식 오류: {ex.Message}"); }
+                }
+                reactions.Add(new ReactionDefinition(
+                    key, StrOr(ro, "description", key), StrOr(ro, "example", ""), Math.Clamp(IntOr(ro, "engagement", 0), -3, 3),
+                    new RelationshipDelta(IntOr(dl, "affection", 0), IntOr(dl, "trust", 0), IntOr(dl, "chemistry", 0), IntOr(dl, "comfort", 0),
+                        IntOr(dl, "respect", 0), IntOr(dl, "curiosity", 0), IntOr(dl, "tension", 0)),
+                    StrOr(ro, "emotion", ""), StrOr(ro, "expression", ""), pattern));
+            }
+        }
+
         return new StateVocab(
             schemaVersion: IntOr(root, "schemaVersion", d.SchemaVersion),
             statMin: IntOr(root, "statMin", d.StatMin),
@@ -260,7 +324,16 @@ public sealed class StateVocab
             emotions: emotions,
             defaultEmotion: StrOr(root, "defaultEmotion", d.DefaultEmotion),
             expressions: expressions,
-            defaultExpression: StrOr(root, "defaultExpression", d.DefaultExpression));
+            defaultExpression: StrOr(root, "defaultExpression", d.DefaultExpression),
+            reactions: reactions.Count > 0 ? reactions : d.Reactions);
+    }
+
+    public ReactionDefinition? FindReaction(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        foreach (var r in Reactions)
+            if (string.Equals(r.Key, key.Trim(), StringComparison.Ordinal)) return r;
+        return null;
     }
 
     public StageDefinition ResolveStage(double warmth)

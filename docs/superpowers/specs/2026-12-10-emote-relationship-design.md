@@ -71,8 +71,8 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 
 ### 4.3 1턴 실행 파이프라인 (`EmoteChatSession` — Pre-Reply 동기 판정)
 1. **세션 락 & JSON 재로드**: `SemaphoreSlim` 획득 후 디스크의 `relationships/<픽시>.json`이 외부에서 수정되었으면 최신 `stats`를 다시 읽어 `warmth`/`stage`를 재계산.
-2. **0ms 규칙 프리스크린 (`RulePrescreen`)**: 적대/모욕, 사과, 칭찬/선물 패턴 즉시 감지.
-3. **Pre-Reply 경량 판정 (`PreTurnJudge`)**: `llama-server`에 `cache_prompt: false`, `temperature: 0`, `response_format` JSON Schema로 `{ engagement, 7축 델타, emotion, expression, note }` 요청 (실패/타임아웃 시 프리스크린 결과로 안전 폴백; 적대 발화 시 최소 긴장 하한 적용).
+2. **0ms 규칙 프리스크린 (`PreTurnJudge.Prescreen`)**: `state_vocab.json` `reactions[].pattern` 정규식(적대·사과·선물·칭찬·호감·감사). 여러 개가 맞으면 engagement 가 가장 낮은 것(부정 우선).
+3. **Pre-Reply 경량 판정 (`PreTurnJudge`)**: `llama-server`에 `temperature: 0`, `response_format` JSON Schema로 `{ category, emotion, expression }` 만 요청. `category` 는 `reactions` 의 key(일상·칭찬·호감표현·선물·위로·사과·무시·적대), 프롬프트는 반응별 설명 + `example` 소수 예시 + 직전 2쌍. 스탯 변화량·engagement 는 반응표가 정한다. 규칙이 부정 신호를 잡았거나 긍정 규칙을 LLM 이 부정으로 뒤집으면 규칙 우선. 실패/타임아웃/잘못된 JSON 이면 규칙 결과(없으면 변화 없음)로 폴백.
 4. **상태 갱신·저장·이벤트 발행**: `RelationshipState.ApplyTurn()`이 델타 클램핑 및 전이 처리 후 원자적 JSON 저장 → **`StateUpdated` 이벤트를 스트리밍 직전에 발행** → `ExaChatClient.State`에 1줄 `[상태]` 문자열 주입(숫자 비노출).
 5. **본 응답 스트리밍**: `ExaChatClient.StreamAsync()`가 `system` 프롬프트 KV 캐시를 보존한 채 10~40자 순수 대사를 스트리밍.
 
@@ -82,3 +82,16 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 3. **표정/감정 세트**: `state_vocab.json`에 정의된 표정 8종·감정 10종 (파일 편집으로 확장 가능).
 4. **말투 변화 방식**: 픽시 카드의 기본 호칭·존대/반말은 보존하고 관계·긴장 기반 어조 가이드를 `[상태]` 줄로 전달.
 5. **Pre-Reply 타임아웃**: 기본 5초, 실패 시 0ms 규칙 폴백.
+
+## 6. 변경 기록 (2026-12-11, 라이브 검증 결과)
+
+`--emotelive` (Kanana-2-3B Q4_K_M 베이스 + 라비 카드, RTX 3060, llama-server b12977 `-np 1`) 로 처음 설계(판정기가 7축 델타를 직접 출력)를 돌린 결과:
+
+- 칭찬·선물·사과 모두 `engagement=-3`, 델타 전부 0, `평온/neutral` (스키마 첫 값으로 붕괴). 사과에 긴장 +6. 판정 1회 약 1.4초(들여쓴 JSON).
+- `engagement=-3` 이 매 턴 고정이라 애착 후 OnTheRocks 상태에서는 어떤 말이든 즉시 BrokenUp.
+
+→ 판정기를 **발화 유형 분류**로 바꿈 (§4.3). 같은 조건에서 칭찬→기쁨/smile, 선물→고마움/smile, 적대→화남/angry(긴장 +6), 사과→shy(긴장 -4), 무시→서운함/sad, 고백→설렘/blush. 판정 약 0.2초, 첫 토큰 약 0.26초.
+
+- 단일 슬롯에서도 판정 호출 뒤 본 응답이 카드+기록 KV 를 재사용함(재사용 178~368토큰): llama-server `--cache-ram`(기본 8192MiB)이 메인 대화 상태를 저장·복원. 그래서 판정도 `cache_prompt: true` 로 고정 앞부분(설명+예시)을 재사용.
+- 새 관계의 시작 단계 = `versionDefaultStage` (v2 → 조금 친해짐). `tsv_to_turns.py --include-emote` 학습 태그와 같은 `[상태]` 문자열 (`--emotetest` 가 글자 단위로 확인).
+- 단계 진행 속도는 `reactions[].delta` 로 조절 (현재 긍정 발화 1회 ≈ warmth +1).

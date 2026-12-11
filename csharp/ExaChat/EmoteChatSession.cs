@@ -83,18 +83,10 @@ public sealed class EmoteChatSession : IDisposable
         {
             ReloadIfExternallyModified();
 
-            JudgeOutcome judgeOutcome;
-            if (EnableLlmJudge)
-            {
-                var history = _chat.GetRecentHistory(4);
-                judgeOutcome = await _judge.JudgeAsync(CurrentState.CharacterId, CurrentState, history, userText, ct)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                var pre = RulePrescreen.Analyze(userText);
-                judgeOutcome = new JudgeOutcome(false, pre.Engagement, pre.Delta, pre.Emotion, pre.Expression, pre.Note, pre.IsHostile);
-            }
+            var judgeOutcome = EnableLlmJudge
+                ? await _judge.JudgeAsync(CurrentState.CharacterId, _chat.GetRecentHistory(_judge.HistoryPairs), userText, ct)
+                    .ConfigureAwait(false)
+                : _judge.RuleOnly(userText);
 
             CurrentState = CurrentState.ApplyTurn(
                 judgeOutcome.Delta,
