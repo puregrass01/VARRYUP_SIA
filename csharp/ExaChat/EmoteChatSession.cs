@@ -62,14 +62,9 @@ public sealed class EmoteChatSession : IDisposable
 
         CurrentState = RelationshipStore.LoadOrCreate(_filePath, _characterId, _storyVersion, _vocab);
         if (!string.Equals(CurrentState.StoryVersion, _storyVersion, StringComparison.Ordinal))
-        {
-            CurrentState = CurrentState with { StoryVersion = _storyVersion };
-            SaveCurrentState();
-        }
+            Commit(CurrentState with { StoryVersion = _storyVersion });
         else
-        {
             _lastSavedJson = File.ReadAllText(_filePath, Encoding.UTF8);
-        }
 
         _chat.State = CurrentState.FormatPromptState(_vocab);
     }
@@ -81,14 +76,14 @@ public sealed class EmoteChatSession : IDisposable
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ReloadIfExternallyModified();
-
             var judgeOutcome = EnableLlmJudge
-                ? await _judge.JudgeAsync(CurrentState.CharacterId, _chat.GetRecentHistory(_judge.HistoryPairs), userText, ct)
+                ? await _judge.JudgeAsync(_characterId, _chat.GetRecentHistory(_judge.HistoryPairs), userText, ct)
                     .ConfigureAwait(false)
                 : _judge.RuleOnly(userText);
 
-            CurrentState = CurrentState.ApplyTurn(
+            // 판정(최대 Timeout) 동안 게임이 고친 JSON 도 반영되도록 판정 뒤, 적용 직전에 다시 읽음
+            await ReloadIfExternallyModifiedAsync(ct).ConfigureAwait(false);
+            Commit(CurrentState.ApplyTurn(
                 judgeOutcome.Delta,
                 judgeOutcome.Engagement,
                 judgeOutcome.Emotion,
@@ -96,9 +91,7 @@ public sealed class EmoteChatSession : IDisposable
                 judgeOutcome.Note,
                 _vocab,
                 isHostile: judgeOutcome.IsHostile,
-                incrementTurn: true);
-
-            SaveCurrentState();
+                incrementTurn: true));
 
             string promptState = CurrentState.FormatPromptState(_vocab);
             _chat.State = promptState;
@@ -148,8 +141,8 @@ public sealed class EmoteChatSession : IDisposable
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ReloadIfExternallyModified();
-            CurrentState = CurrentState.ApplyTurn(
+            await ReloadIfExternallyModifiedAsync(ct).ConfigureAwait(false);
+            Commit(CurrentState.ApplyTurn(
                 delta,
                 engagement,
                 emotion,
@@ -157,8 +150,8 @@ public sealed class EmoteChatSession : IDisposable
                 note,
                 _vocab,
                 isHostile: false,
-                incrementTurn: false);
-            SaveCurrentState();
+                incrementTurn: false,
+                clampDelta: false));  // 게임 이벤트 값은 판정용 턴당 상한(±MaxEvalDelta)으로 깎지 않음
 
             string promptState = CurrentState.FormatPromptState(_vocab);
             _chat.State = promptState;
@@ -180,11 +173,11 @@ public sealed class EmoteChatSession : IDisposable
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ReloadIfExternallyModified();
-            _storyVersion = string.IsNullOrWhiteSpace(storyVersion) ? _storyVersion : storyVersion.Trim();
-            CurrentState = CurrentState with { StoryVersion = _storyVersion, UpdatedAtUtc = DateTimeOffset.UtcNow };
+            await ReloadIfExternallyModifiedAsync(ct).ConfigureAwait(false);
+            var version = string.IsNullOrWhiteSpace(storyVersion) ? _storyVersion : storyVersion.Trim();
+            Commit(CurrentState with { StoryVersion = version, UpdatedAtUtc = DateTimeOffset.UtcNow });
+            _storyVersion = version;
             _chat.LoraId = loraId;
-            SaveCurrentState();
 
             string promptState = CurrentState.FormatPromptState(_vocab);
             _chat.State = promptState;
@@ -195,6 +188,23 @@ public sealed class EmoteChatSession : IDisposable
         finally
         {
             _turnLock.Release();
+        }
+    }
+
+    async Task ReloadIfExternallyModifiedAsync(CancellationToken ct)
+    {
+        // 게임이 파일을 쓰는 중이면 공유 위반(IOException)이나 반쯤 쓴 JSON(JsonException)이 날 수 있음 → 잠깐 뒤 다시 읽음
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                ReloadIfExternallyModified();
+                return;
+            }
+            catch (Exception ex) when (attempt < 4 && ex is IOException or System.Text.Json.JsonException)
+            {
+                await Task.Delay(50, ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -211,10 +221,11 @@ public sealed class EmoteChatSession : IDisposable
         _lastSavedJson = diskRaw;
     }
 
-    void SaveCurrentState()
+    /// <summary>저장에 성공한 뒤에만 메모리 상태를 바꿈 (저장 실패 턴의 변화가 다음 저장에 섞이지 않게).</summary>
+    void Commit(RelationshipState next)
     {
-        RelationshipStore.SaveAtomic(_filePath, CurrentState, _vocab);
-        _lastSavedJson = File.ReadAllText(_filePath, Encoding.UTF8);
+        _lastSavedJson = RelationshipStore.SaveAtomic(_filePath, next, _vocab);
+        CurrentState = next;
     }
 
     string FormatUserInput(string userText)

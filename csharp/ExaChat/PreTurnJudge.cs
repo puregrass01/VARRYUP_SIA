@@ -26,7 +26,9 @@ public sealed record JudgeOutcome(
 /// LLM 은 발화 유형(reactions)과 감정·표정만 고르고, 스탯 변화량은 반응표가 정한다.
 /// (Kanana-2-3B 에 7축 수치를 직접 내게 하면 모든 발화에 engagement=-3·델타 0·평온/neutral 만 나옴 — 2026-12-11 실측.
 ///  유형 분류 + 소수 예시로 바꾸면 칭찬·선물·사과·호감·위로를 구분하고 판정 시간도 약 1.4초 → 0.15초.)
-/// 0ms 규칙(reactions[].pattern)이 부정 신호를 잡았거나, 긍정 규칙 신호를 LLM 이 부정으로 뒤집으면 규칙이 이긴다.
+/// 0ms 규칙(reactions[].pattern)은 아첨 편향 방지용: 규칙이 LLM 보다 더 부정적일 때만 이긴다 (욕설인데 LLM 이 칭찬).
+/// 긍정 규칙은 LLM 을 뒤집지 않는다 — "너 하나도 안 좋아해"·"미안하다고 하면 다야?" 는 LLM 이 맞게 부정으로 분류함 (2026-12-11 리뷰 실측).
+/// 그래서 부정 pattern 은 오탐이 거의 없는 직접적 욕설·명령만 둔다 ("배고파 죽어"·"내가 바보였어, 미안해" 는 LLM 이 판단).
 /// 실패/타임아웃/잘못된 JSON 이면 규칙 결과(없으면 변화 없음)로 폴백해 대화를 멈추지 않는다.
 /// </summary>
 public sealed class PreTurnJudge
@@ -215,7 +217,7 @@ public sealed class PreTurnJudge
     /// <summary>규칙 신호와 LLM 판정을 합친다. 변화량은 항상 반응표에서.</summary>
     internal JudgeOutcome Decide(ReactionDefinition? rule, ReactionDefinition llm, string llmEmotion, string llmExpression)
     {
-        bool ruleWins = rule is not null && (rule.Engagement < 0 || llm.Engagement < 0);
+        bool ruleWins = rule is not null && rule.Engagement < 0 && rule.Engagement < llm.Engagement;
         var r = ruleWins ? rule! : llm;
         string emotion = ruleWins ? r.Emotion : llmEmotion;
         string expression = ruleWins ? r.Expression : llmExpression;

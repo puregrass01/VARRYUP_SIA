@@ -118,14 +118,16 @@ public sealed record RelationshipState(
         int seed = vocab.VersionDefaultStage.TryGetValue(version, out var key) && vocab.FindStage(key) is { } stage
             ? Math.Max(d.Affection, (int)Math.Ceiling(stage.MinWarmth))
             : d.Affection;
+        var stats = (d with { Affection = seed, Trust = seed, Chemistry = seed, Comfort = seed, Respect = seed }).ClampAll(vocab.StatMin, vocab.StatMax);
         return new(
             SchemaVersion: vocab.SchemaVersion,
             CharacterId: characterId,
             StoryVersion: version,
-            Stats: (d with { Affection = seed, Trust = seed, Chemistry = seed, Comfort = seed, Respect = seed }).ClampAll(vocab.StatMin, vocab.StatMax),
+            Stats: stats,
             Emotion: vocab.DefaultEmotion,
             Expression: vocab.DefaultExpression,
-            Flags: new RelationshipFlags(),
+            // FromJson 과 같은 규칙: 시작 warmth 가 애착 임계 이상(v3 getting-close=45)이면 애착 이력 있음 → 재시작해도 결과 동일
+            Flags: new RelationshipFlags(EverAttached: stats.Warmth >= vocab.AttachedWarmthThreshold),
             TurnCount: 0,
             LastNote: "",
             UpdatedAtUtc: DateTimeOffset.UtcNow);
@@ -139,9 +141,11 @@ public sealed record RelationshipState(
         string? note,
         StateVocab vocab,
         bool isHostile = false,
-        bool incrementTurn = true)
+        bool incrementTurn = true,
+        bool clampDelta = true)
     {
-        var clamped = rawDelta.Clamp(vocab.MaxEvalDelta, vocab.MaxTensionDelta);
+        // clampDelta=false: 게임 시스템 이벤트(선물·미니게임·스토리)는 판정용 턴당 상한 없이 [StatMin, StatMax] 범위만 적용
+        var clamped = clampDelta ? rawDelta.Clamp(vocab.MaxEvalDelta, vocab.MaxTensionDelta) : rawDelta;
         var nextStats = Stats.ApplyClamped(clamped, vocab);
         var nextWarmth = nextStats.Warmth;
         bool everAttached = Flags.EverAttached || nextWarmth >= vocab.AttachedWarmthThreshold;
@@ -174,24 +178,18 @@ public sealed record RelationshipState(
             bool inTrouble = nextWarmth < warmthFloor || nextStats.Tension > tensionCeil;
             bool catastrophic = nextWarmth < warmthFloor - vocab.BreakupHardMargin
                              || nextStats.Tension > tensionCeil + vocab.BreakupHardMargin;
+            // 결별은 이번 턴이 관계를 악화시켰을 때만. 칭찬으로 애착 임계를 처음 넘는 턴이나 외부 편집 직후의 일상 턴은
+            // 쌓인 tension·낮은 warmth 가 있어도 위기(OnTheRocks)까지만
+            bool worsening = isHostile || engagement <= -2 || nextStats.Tension > Stats.Tension;
             if (!inTrouble)
             {
                 onTheRocks = false;
             }
-            else if (catastrophic)
+            else if (worsening && (catastrophic || onTheRocks))
             {
                 brokenUp = true;
                 onTheRocks = false;
                 breakupCount++;
-            }
-            else if (onTheRocks)
-            {
-                if (isHostile || engagement <= -2 || nextStats.Tension > Stats.Tension)
-                {
-                    brokenUp = true;
-                    onTheRocks = false;
-                    breakupCount++;
-                }
             }
             else
             {
@@ -212,6 +210,9 @@ public sealed record RelationshipState(
                 nextExpression = "angry";
             else if (nextExpression is "neutral" or "smile" or "blush" or "excited")
                 nextExpression = "sad";
+            // 표정과 같은 이유로 긍정 감정도 막음 ("감정=설렘 | 표정=슬픔" 같은 모순 지시 방지)
+            if (nextEmotion is "기쁨" or "설렘" or "고마움")
+                nextEmotion = vocab.NormalizeEmotion(isHostile ? "화남" : "서운함");
         }
 
         return new RelationshipState(
@@ -236,7 +237,7 @@ public sealed record RelationshipState(
         var expr = vocab.NormalizeExpression(Expression);
         var tone = stage.SpeechTone;
         if (Flags.BrokenUp)
-            tone = $"{tone}, {vocab.BrokenUpToneHint}";
+            tone = vocab.BrokenUpToneHint;  // 결별 중엔 단계 어조(예: 깊은 애정)를 붙이지 않음 — 정반대 지시가 한 줄에 같이 들어감
         else if (Flags.OnTheRocks)
             tone = $"{tone}, {vocab.OnTheRocksToneHint}";
         else if (Stats.Tension >= vocab.TensionHighThreshold)
@@ -291,8 +292,12 @@ public sealed record RelationshipState(
         string fallbackStoryVersion,
         StateVocab vocab)
     {
+        // 게임 쪽 직렬화기가 60.0 처럼 실수로 쓰면 int 변환이 실패함 → 반올림해서 받음 (기본값 5 로 덮어쓰면 스탯 소실)
         static int IntOr(JsonObject? o, string key, int fallback) =>
-            o is not null && o[key] is JsonValue v && v.TryGetValue<int>(out var n) ? n : fallback;
+            o is null || o[key] is not JsonValue v ? fallback
+            : v.TryGetValue<int>(out var n) ? n
+            : v.TryGetValue<double>(out var x) && double.IsFinite(x) ? (int)Math.Round(Math.Clamp(x, int.MinValue, int.MaxValue))
+            : fallback;
         static bool BoolOr(JsonObject? o, string key, bool fallback) =>
             o is not null && o[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
         static string StrOr(JsonObject? o, string key, string fallback) =>
@@ -363,18 +368,35 @@ public static class RelationshipStore
         return RelationshipState.FromJson(obj, characterId, storyVersion, vocab);
     }
 
-    public static void SaveAtomic(string filePath, RelationshipState state, StateVocab vocab)
+    /// <summary>임시 파일에 쓰고 디스크에 플러시한 뒤 교체. 쓴 내용을 돌려준다 (호출 측이 파일을 다시 읽으면 그 사이 외부 편집을 자기 것으로 착각).</summary>
+    public static string SaveAtomic(string filePath, RelationshipState state, StateVocab vocab)
     {
         var full = Path.GetFullPath(filePath);
         var dir = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        var tmp = full + $".{Guid.NewGuid():N}.tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new Utf8JsonWriter(fs, WriterOptions))
+        var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
         {
             state.ToJson(vocab).WriteTo(writer);
         }
-        File.AppendAllText(tmp, "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(tmp, full, overwrite: true);
+        buffer.WriteByte((byte)'\n');
+        var bytes = buffer.ToArray();
+
+        var tmp = full + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes);
+                fs.Flush(flushToDisk: true);  // 전원 차단 시 빈/NUL 파일로 교체되지 않게
+            }
+            File.Move(tmp, full, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
+        return Encoding.UTF8.GetString(bytes);
     }
 }

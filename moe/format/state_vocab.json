@@ -84,6 +84,6 @@
     { "key": "위로", "description": "걱정·공감·응원·감사, 고민을 털어놓음", "example": "요즘 힘들지? 내가 도와줄게", "engagement": 1, "delta": { "trust": 2, "comfort": 2, "tension": -1 }, "emotion": "고마움", "expression": "smile", "pattern": "고마워|고맙|감사해" },
     { "key": "사과", "description": "미안함을 표현", "example": "미안, 내가 잘못했어", "engagement": 1, "delta": { "trust": 1, "comfort": 1, "tension": -4 }, "emotion": "평온", "expression": "shy", "pattern": "미안|죄송|잘못했|화\\s*풀어|\\bsorry\\b" },
     { "key": "무시", "description": "무관심·귀찮아함·냉담", "example": "됐어, 관심 없어", "engagement": -2, "delta": { "affection": -1, "comfort": -2, "tension": 3 }, "emotion": "서운함", "expression": "sad" },
-    { "key": "적대", "description": "욕설·모욕·위협", "example": "바보야, 저리 가", "engagement": -3, "delta": { "affection": -2, "comfort": -3, "respect": -3, "tension": 6 }, "emotion": "화남", "expression": "angry", "pattern": "꺼져|닥쳐|귀찮게\\s*굴지\\s*마|짜증\\s*나|진짜\\s*싫어|죽어|최악이야|역겨워|바보|멍청|쓸모\\s*없|시발|씨발|병신|\\bfuck\\s*(you|off)\\b|\\bshut\\s*up\\b|\\bhate\\s*you\\b|\\bidiot\\b|\\bworthless\\b" }
+    { "key": "적대", "description": "욕설·모욕·위협", "example": "바보야, 저리 가", "engagement": -3, "delta": { "affection": -2, "comfort": -3, "respect": -3, "tension": 6 }, "emotion": "화남", "expression": "angry", "pattern": "닥쳐|(^|\\s)꺼져\\s*[!.~]*$|귀찮게\\s*굴지\\s*마|(^|\\s)(너|넌|너는|니가|네가)\\s*(진짜\\s*|정말\\s*)?(병신|멍청|쓸모\\s*없)(?!.*(아니|않))|\\bfuck\\s*(you|off)\\b|\\bshut\\s*up\\b" }
   ]
 }

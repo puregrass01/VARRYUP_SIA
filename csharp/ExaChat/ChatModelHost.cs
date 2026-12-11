@@ -66,6 +66,8 @@ public sealed class ChatModelHost : IAsyncDisposable
         _options = options;
         if (!File.Exists(options.EnginePath)) throw new FileNotFoundException("추론 엔진 실행 파일이 없음", options.EnginePath);
         if (!File.Exists(options.ModelPath)) throw new FileNotFoundException("모델(GGUF) 파일이 없음", options.ModelPath);
+        foreach (var lora in options.LoraAdapters ?? Array.Empty<string>())
+            if (!string.IsNullOrWhiteSpace(lora) && !File.Exists(lora)) throw new FileNotFoundException("LoRA(GGUF) 파일이 없음", lora);
         if (options.IdleSleepSeconds is 0 or < -1)  // 엔진이 0 을 거부해 아예 시작되지 않음
             throw new ArgumentOutOfRangeException(nameof(options), "IdleSleepSeconds 는 -1(끔) 또는 1 이상");
         _modelFullPath = Path.GetFullPath(options.ModelPath);
@@ -176,10 +178,8 @@ public sealed class ChatModelHost : IAsyncDisposable
             foreach (var rawPath in loras)
             {
                 if (string.IsNullOrWhiteSpace(rawPath)) continue;
-                var rel = Path.IsPathRooted(rawPath)
-                    ? Path.GetRelativePath(wdFull, Path.GetFullPath(rawPath))
-                    : rawPath;
-                rel = rel.Replace('\\', '/');
+                // ModelPath 와 같은 기준(앱 현재 폴더)으로 풀고, 서버 작업 폴더(엔진 폴더) 기준 상대 경로로 넘김
+                var rel = Path.GetRelativePath(wdFull, Path.GetFullPath(rawPath)).Replace('\\', '/');
                 if (rel.Contains(':'))
                     throw new ArgumentException($"--lora-scaled 상대 경로에 ':' 를 포함할 수 없음 (다른 드라이브일 수 있음): {rawPath}");
                 entries.Add($"{rel}:0");

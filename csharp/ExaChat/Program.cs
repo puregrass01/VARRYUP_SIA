@@ -269,6 +269,17 @@ static async Task EmoteTest()
     var v2Prompt = RelationshipState.CreateInitial("라비", "v2", vocab).FormatPromptState(vocab);
     AssertTest(v2Prompt == "[상태] 버전=v2 | 관계=조금 친해짐 | 감정=평온 | 표정=무표정 | 어조=편안하고 장난기 섞어, 호감을 드러내기 시작",
         $"새 v2 관계의 [상태] = Python 학습 태그와 동일: {v2Prompt}");
+    // v3 기본 단계(getting-close)는 애착 임계(45)에서 시작 → 새로 만든 상태와 재시작(FromJson) 상태의 애착 이력이 같아야 함
+    var v3New = RelationshipState.CreateInitial("라비", "v3", vocab);
+    var v3Reloaded = RelationshipState.FromJson(v3New.ToJson(vocab), "라비", "v3", vocab);
+    AssertTest(v3New.Flags.EverAttached && v3Reloaded.Flags.EverAttached,
+        $"새 v3 관계(warmth={v3New.Warmth:F0})는 생성 직후부터 애착 이력 있음 (재시작 후와 동일)");
+    // 게임 쪽 직렬화기가 실수(60.0)로 쓴 스탯은 반올림해서 읽음 (예전: 기본값 5 로 바뀌고 다음 턴 결별)
+    var fromFloat = RelationshipState.FromJson(JsonNode.Parse(
+        "{\"stats\":{\"affection\":60.0,\"trust\":60.4,\"chemistry\":59.6,\"comfort\":60,\"respect\":60,\"curiosity\":10.0,\"tension\":30.6}}")!.AsObject(),
+        "라비", "v1", vocab);
+    AssertTest(fromFloat.Stats == new RelationshipStats(60, 60, 60, 60, 60, 10, 31),
+        $"외부 JSON 의 실수 스탯 반올림 로드: {fromFloat.Stats}");
 
     var sClamped = s0.ApplyTurn(new RelationshipDelta(99, 99, 99, 99, 99, 99, 99), 3, "기쁨", "smile", "과다 델타 테스트", vocab);
     AssertTest(sClamped.Stats.Affection == 9 && sClamped.Stats.Curiosity == 14 && sClamped.Stats.Tension == 6,
@@ -320,12 +331,41 @@ static async Task EmoteTest()
     var calm = rocked.ApplyTurn(daily.Delta, daily.Engagement, daily.Emotion, daily.Expression, daily.Key, vocab, isHostile: false);
     AssertTest(calm.Flags.OnTheRocks && !calm.Flags.BrokenUp, "OnTheRocks 중 일상 발화는 결별로 넘어가지 않음");
 
+    // 회귀: 애착 전에 쌓인 tension(90)이 칭찬으로 애착 임계를 처음 넘는 턴에 즉시 결별시켰음 → 위기까지만
+    var praise = vocab.FindReaction("칭찬")!;
+    var crossed = (s0 with { Stats = new RelationshipStats(44, 44, 44, 44, 44, 10, 90) })
+        .ApplyTurn(praise.Delta, praise.Engagement, praise.Emotion, praise.Expression, praise.Key, vocab);
+    AssertTest(crossed.Flags.EverAttached && crossed.Flags.OnTheRocks && !crossed.Flags.BrokenUp,
+        "칭찬으로 애착 임계를 처음 넘는 턴은 쌓인 tension 이 높아도 결별 없이 위기(OnTheRocks)까지만");
+    var hostileReaction = vocab.FindReaction("적대")!;
+    var cata = (attached with { Stats = attached.Stats with { Tension = 86 } }).ApplyTurn(hostileReaction.Delta, hostileReaction.Engagement,
+        hostileReaction.Emotion, hostileReaction.Expression, hostileReaction.Key, vocab, isHostile: true);
+    AssertTest(cata.Flags.BrokenUp && cata.Flags.BreakupCount == 1, "애착 후 tension 이 결별 한계(75+12)를 넘기는 적대 발화는 즉시 결별");
+
+    // 결별 중 긍정 발화: 감정·어조가 결별 상태와 모순되지 않음 (예전: 감정=설렘 | 표정=슬픔 | 어조=깊은 애정…, 냉담)
+    var love = vocab.FindReaction("호감표현")!;
+    var brokenLove = broken.ApplyTurn(love.Delta, love.Engagement, love.Emotion, love.Expression, love.Key, vocab);
+    var brokenPrompt = brokenLove.FormatPromptState(vocab);
+    AssertTest(brokenLove.Flags.BrokenUp && brokenLove.Emotion == "서운함" && brokenLove.Expression == "sad"
+        && brokenPrompt.EndsWith($"| 어조={vocab.BrokenUpToneHint}"),
+        $"결별 중 호감 표현: 감정=서운함, 표정=sad, 어조=결별 힌트만: {brokenPrompt}");
+
     // 판정 결합 규칙 (규칙 신호 vs LLM 분류)
     var judgeOnly = new PreTurnJudge(new HttpClient(), vocab);
     AssertTest(judgeOnly.Prescreen("미안한데 꺼져")?.Key == "적대" && judgeOnly.Prescreen("선물 가져왔어")?.Key == "선물"
         && judgeOnly.Prescreen("오늘 날씨 좋다") is null, "규칙 프리스크린: 부정 우선(미안한데 꺼져=적대), 선물, 무매치");
+    AssertTest(judgeOnly.Prescreen("내가 바보였어, 정말 미안해")?.Key == "사과"
+        && judgeOnly.Prescreen("오늘 회사에서 진짜 짜증 나는 일 있었어") is null
+        && judgeOnly.Prescreen("아 배고파 죽어") is null
+        && judgeOnly.Prescreen("핸드폰이 꺼져 버렸어") is null
+        && judgeOnly.Prescreen("넌 정말 쓸모없어")?.Key == "적대"
+        && judgeOnly.Prescreen("넌 쓸모없지 않아")?.Key is null,
+        "적대 규칙은 직접적 욕설·명령만 (하소연·자기비하 사과·'배고파 죽어'·'꺼져 버렸어'·부정문은 무매치)");
     var d1 = judgeOnly.Decide(vocab.FindReaction("사과"), vocab.FindReaction("무시")!, "서운함", "sad");
-    AssertTest(d1.Category == "사과" && d1.Delta.Tension < 0, "긍정 규칙(사과)을 LLM 이 부정(무시)으로 뒤집으면 규칙 우선");
+    AssertTest(d1.Category == "무시" && d1.Note == "무시", "긍정 규칙(사과)은 LLM 의 부정 판정(무시)을 뒤집지 않음 ('미안하다고 하면 다야?')");
+    var d5 = judgeOnly.Decide(vocab.FindReaction("적대"), vocab.FindReaction("사과")!, "평온", "shy");
+    AssertTest(d5.Category == "적대" && d5.Note == "적대 (규칙)" && d5.IsHostile && d5.Emotion == "화남",
+        "부정 규칙(적대)이 LLM 분류보다 부정적이면 규칙 우선 ('미안한데 꺼져')");
     var d2 = judgeOnly.Decide(null, vocab.FindReaction("선물")!, "평온", "neutral");
     AssertTest(d2.Emotion == "고마움" && d2.Expression == "smile" && d2.Delta.Affection > 0, "LLM 이 기본 감정·표정을 내면 반응표 기본값(선물=고마움/smile)");
     var d3 = judgeOnly.Decide(null, vocab.FindReaction("무시")!, "기쁨", "smile");
@@ -450,6 +490,39 @@ static async Task EmoteTest()
             && badJsonResult.Reply == "어머, 반가워요 마스터!",
             "Judge 잘못된 JSON + 규칙 무매치 시 상태 변화 없이 폴백 및 정상 응답 스트리밍");
 
+        // 5e. 판정(최대 5초) 도중 게임이 고친 JSON 이 이번 턴 저장에 덮여 사라지지 않음
+        stub.NextJudgeContent = "{\"category\":\"일상\",\"emotion\":\"평온\",\"expression\":\"neutral\"}";
+        stub.OnNextJudge = () =>
+        {
+            var o = JsonNode.Parse(File.ReadAllText(jsonPath, Encoding.UTF8))!.AsObject();
+            o["stats"]!["curiosity"] = 77;
+            File.WriteAllText(jsonPath, o.ToJsonString(), new UTF8Encoding(false));
+        };
+        var duringJudge = await session.SendTurnAsync("오늘 뭐 했어?");
+        AssertTest(duringJudge.Snapshot.State.Stats.Curiosity == 78,
+            $"판정 중 외부 편집(curiosity=77) 유지 + 일상 +1 (curiosity={duringJudge.Snapshot.State.Stats.Curiosity})");
+
+        // 5f. 게임 이벤트 델타는 판정용 턴당 상한(±4)으로 깎이지 않음
+        int affBefore = session.CurrentState.Stats.Affection;
+        var evt = await session.ApplyExternalEventAsync(new RelationshipDelta(Affection: -30), note: "이벤트");
+        AssertTest(evt.State.Stats.Affection == Math.Max(vocab.StatMin, affBefore - 30),
+            $"외부 이벤트 affection -30 그대로 적용 ({affBefore} → {evt.State.Stats.Affection})");
+
+        // 5g. 저장 실패(게임이 파일을 열고 있음) 시 메모리 상태 그대로, 임시 파일 남지 않음
+        if (OperatingSystem.IsWindows())
+        {
+            var beforeFail = session.CurrentState;
+            bool saveFailed = false;
+            stub.NextJudgeContent = "{\"category\":\"칭찬\",\"emotion\":\"기쁨\",\"expression\":\"smile\"}";
+            using (new FileStream(jsonPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { await session.SendTurnAsync("너 정말 잘했어"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { saveFailed = true; }
+            }
+            AssertTest(saveFailed && session.CurrentState == beforeFail && Directory.GetFiles(tmpDir, "*.tmp").Length == 0,
+                "저장 실패 턴: 예외 전달, 메모리 상태 미변경, .tmp 정리");
+        }
+
         // 6. ExaChatClient LoRA field & ChatModelHost.BuildServerArguments
         var loraClient = new ExaChatClient(stubHttp, "SYS");
         using var noLoraReq = loraClient.BuildRequest("안녕");
@@ -478,6 +551,14 @@ static async Task EmoteTest()
         AssertTest(cacheIdx >= 0 && hostArgs[cacheIdx + 1] == "2048"
             && loraIdx >= 0 && hostArgs[loraIdx + 1] == "../lora/rabi_v1.gguf:0,../lora/rabi_v2.gguf:0",
             $"ChatModelHost --cache-ram 및 --lora-scaled 상대경로 생성: {(loraIdx >= 0 ? hostArgs[loraIdx + 1] : "")}");
+
+        // 상대 경로 LoRA 는 ModelPath 처럼 앱 현재 폴더 기준 (예전: 엔진 폴더 기준으로 그대로 넘겨 서버 기동 실패)
+        var relArgs = ChatModelHost.BuildServerArguments(
+            new ChatModelHost.Options("engine/llama-server.exe", "models/base.gguf") { LoraAdapters = new[] { "lora/rabi_v1.gguf" } },
+            Path.GetFullPath("models/base.gguf"), 8080, Path.GetFullPath("engine"));
+        int relIdx = relArgs.IndexOf("--lora-scaled");
+        AssertTest(relIdx >= 0 && relArgs[relIdx + 1] == "../lora/rabi_v1.gguf:0",
+            $"상대 경로 LoRA 를 앱 폴더 기준으로 풀어 엔진 폴더 기준 상대 경로로 전달: {(relIdx >= 0 ? relArgs[relIdx + 1] : "")}");
 
         if (OperatingSystem.IsWindows())
         {
@@ -601,6 +682,8 @@ sealed class StubLlmHandler : HttpMessageHandler
     public string[] NextReplyChunks { get; set; } = { "네!" };
     public JsonObject? LastJudgeRequest { get; private set; }
     public JsonObject? LastReplyRequest { get; private set; }
+    /// <summary>판정 요청을 받는 순간 한 번 실행 (판정 중 게임이 JSON 을 고치는 상황 재현용).</summary>
+    public Action? OnNextJudge { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -611,6 +694,9 @@ sealed class StubLlmHandler : HttpMessageHandler
         if (!stream)
         {
             LastJudgeRequest = body;
+            var hook = OnNextJudge;
+            OnNextJudge = null;
+            hook?.Invoke();
             if (NextJudgeStatus != HttpStatusCode.OK)
                 return new HttpResponseMessage(NextJudgeStatus) { Content = new StringContent("error", Encoding.UTF8, "text/plain") };
 

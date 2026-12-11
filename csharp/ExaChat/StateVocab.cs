@@ -202,7 +202,7 @@ public sealed class StateVocab
                 @"미안|죄송|잘못했|화\s*풀어|\bsorry\b"),
             new("무시", "무관심·귀찮아함·냉담", "됐어, 관심 없어", -2, new(Affection: -1, Comfort: -2, Tension: 3), "서운함", "sad", null),
             new("적대", "욕설·모욕·위협", "바보야, 저리 가", -3, new(Affection: -2, Comfort: -3, Respect: -3, Tension: 6), "화남", "angry",
-                @"꺼져|닥쳐|귀찮게\s*굴지\s*마|짜증\s*나|진짜\s*싫어|죽어|최악이야|역겨워|바보|멍청|쓸모\s*없|시발|씨발|병신|\bfuck\s*(you|off)\b|\bshut\s*up\b|\bhate\s*you\b|\bidiot\b|\bworthless\b"),
+                @"닥쳐|(^|\s)꺼져\s*[!.~]*$|귀찮게\s*굴지\s*마|(^|\s)(너|넌|너는|니가|네가)\s*(진짜\s*|정말\s*)?(병신|멍청|쓸모\s*없)(?!.*(아니|않))|\bfuck\s*(you|off)\b|\bshut\s*up\b"),
         });
 
     public static StateVocab LoadOrDefault(string? path)

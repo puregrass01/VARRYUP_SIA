@@ -45,7 +45,8 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 - **표정 (`expressions`, 8종)**: `neutral` (`무표정`), `smile` (`미소`), `blush` (`수줍음`), `excited` (`신남`), `shy` (`부끄러움`), `sad` (`슬픔`), `angry` (`화남`), `surprised` (`놀람`)
 - **긴장·관계 위기 규칙**:
   - `tension >= 60`: 단계 어조 뒤에 `"지금은 긴장·불편함이 있어 차갑고 짧게 반응"` 결합.
-  - `onTheRocks` / `brokenUp`: `everAttached` (`warmth >= 45` 도달 이력) 이후 위기 시 `onTheRocks` → 지속/치명적 악화 시 `brokenUp` (`breakupCount` 누적, 회복 시 흉터 스텝만큼 임계치 상향).
+  - `onTheRocks` / `brokenUp`: `everAttached` (`warmth >= 45` 도달 이력) 이후 위기 시 `onTheRocks` → 지속/치명적 악화 시 `brokenUp` (`breakupCount` 누적, 회복 시 흉터 스텝만큼 임계치 상향). 결별은 그 턴이 관계를 악화시켰을 때(적대·무시·긴장 상승)만 — 긍정·일상 턴은 위기까지만.
+  - `brokenUp` 중 `[상태]` 어조는 단계 어조 대신 결별 힌트만, 긍정 감정(기쁨·설렘·고마움)은 서운함(적대면 화남)으로.
 
 ### 4.2 영속 관계 JSON 스키마 (`relationships/<픽시>.json`)
 ```json
@@ -71,8 +72,8 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 
 ### 4.3 1턴 실행 파이프라인 (`EmoteChatSession` — Pre-Reply 동기 판정)
 1. **세션 락 & JSON 재로드**: `SemaphoreSlim` 획득 후 디스크의 `relationships/<픽시>.json`이 외부에서 수정되었으면 최신 `stats`를 다시 읽어 `warmth`/`stage`를 재계산.
-2. **0ms 규칙 프리스크린 (`PreTurnJudge.Prescreen`)**: `state_vocab.json` `reactions[].pattern` 정규식(적대·사과·선물·칭찬·호감·감사). 여러 개가 맞으면 engagement 가 가장 낮은 것(부정 우선).
-3. **Pre-Reply 경량 판정 (`PreTurnJudge`)**: `llama-server`에 `temperature: 0`, `response_format` JSON Schema로 `{ category, emotion, expression }` 만 요청. `category` 는 `reactions` 의 key(일상·칭찬·호감표현·선물·위로·사과·무시·적대), 프롬프트는 반응별 설명 + `example` 소수 예시 + 직전 2쌍. 스탯 변화량·engagement 는 반응표가 정한다. 규칙이 부정 신호를 잡았거나 긍정 규칙을 LLM 이 부정으로 뒤집으면 규칙 우선. 실패/타임아웃/잘못된 JSON 이면 규칙 결과(없으면 변화 없음)로 폴백.
+2. **0ms 규칙 프리스크린 (`PreTurnJudge.Prescreen`)**: `state_vocab.json` `reactions[].pattern` 정규식(적대·사과·선물·칭찬·호감·감사). 여러 개가 맞으면 engagement 가 가장 낮은 것(부정 우선). 적대 pattern 은 오탐이 거의 없는 직접적 욕설·명령만(닥쳐, 문장 끝 꺼져, 너+욕설 등) — '배고파 죽어'·'짜증 나는 일'·'내가 바보였어, 미안해' 는 LLM 이 판단.
+3. **Pre-Reply 경량 판정 (`PreTurnJudge`)**: `llama-server`에 `temperature: 0`, `response_format` JSON Schema로 `{ category, emotion, expression }` 만 요청. `category` 는 `reactions` 의 key(일상·칭찬·호감표현·선물·위로·사과·무시·적대), 프롬프트는 반응별 설명 + `example` 소수 예시 + 직전 2쌍. 스탯 변화량·engagement 는 반응표가 정한다. 규칙은 LLM 분류보다 더 부정적일 때만 우선(욕설인데 LLM 이 칭찬 — 아첨 편향 방지). 긍정 규칙은 LLM 을 뒤집지 않음('너 하나도 안 좋아해'·'미안하다고 하면 다야?' 는 LLM 이 부정으로 맞게 분류). 실패/타임아웃/잘못된 JSON 이면 규칙 결과(없으면 변화 없음)로 폴백.
 4. **상태 갱신·저장·이벤트 발행**: `RelationshipState.ApplyTurn()`이 델타 클램핑 및 전이 처리 후 원자적 JSON 저장 → **`StateUpdated` 이벤트를 스트리밍 직전에 발행** → `ExaChatClient.State`에 1줄 `[상태]` 문자열 주입(숫자 비노출).
 5. **본 응답 스트리밍**: `ExaChatClient.StreamAsync()`가 `system` 프롬프트 KV 캐시를 보존한 채 10~40자 순수 대사를 스트리밍.
 
@@ -95,3 +96,13 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 - 단일 슬롯에서도 판정 호출 뒤 본 응답이 카드+기록 KV 를 재사용함(재사용 178~368토큰): llama-server `--cache-ram`(기본 8192MiB)이 메인 대화 상태를 저장·복원. 그래서 판정도 `cache_prompt: true` 로 고정 앞부분(설명+예시)을 재사용.
 - 새 관계의 시작 단계 = `versionDefaultStage` (v2 → 조금 친해짐). `tsv_to_turns.py --include-emote` 학습 태그와 같은 `[상태]` 문자열 (`--emotetest` 가 글자 단위로 확인).
 - 단계 진행 속도는 `reactions[].delta` 로 조절 (현재 긍정 발화 1회 ≈ warmth +1).
+
+### 6.1 리뷰 반영 (2026-12-11)
+독립 리뷰(4관점 + 반증 검증)에서 확인된 문제와 수정:
+- 넓은 적대 pattern 이 LLM 을 항상 이겨 하소연·자기비하 사과가 적대(긴장 +6)로, 위기 중이면 결별로 감 → pattern 축소 + 규칙은 LLM 보다 부정적일 때만 우선.
+- 칭찬으로 애착 임계를 처음 넘는 턴에 쌓인 tension 으로 결별 → 결별은 악화 턴에만.
+- 외부 JSON 의 실수 스탯(60.0)이 기본값 5 로 바뀜 → 반올림해서 읽음.
+- 새 v3 관계는 애착 이력이 없어 재시작 여부에 따라 결말이 달랐음 → 생성 시에도 warmth 로 판정.
+- 판정 중(최대 5초) 게임이 고친 JSON 이 덮여 사라짐 → 판정 뒤 다시 읽음. 저장 실패 시 메모리 상태 미변경·임시 파일 정리·디스크 플러시.
+- `ApplyExternalEventAsync` 델타가 판정용 ±4 로 깎임 → 범위(0~100) 클램핑만.
+- 상대 경로 LoRA 가 엔진 폴더 기준으로 풀림 → 모델처럼 앱 폴더 기준.
