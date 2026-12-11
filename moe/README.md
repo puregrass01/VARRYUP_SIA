@@ -9,6 +9,8 @@
 1. 실제 플레이어 닉네임을 어디에도 쓰지 않는다. 플레이어 화자는 `Player`, 본문 속 이름은 `*player*`.
    플레이어 호칭(인칭)은 35개 LoRA 데이터셋마다 그 픽시가 플레이어를 부르는 학습 대사를 보고 정한다(카드 `플레이어 호칭`, 예: 레아스 `마스터`, 라헬 `함장님`).
 2. 합성 데이터 증강 금지. 학습 데이터는 `moe/dataset/` 대본에서만 만든다. LLM으로 대사를 지어내거나 늘리지 않는다. `stage_data.py --replay`(exa 합성 대화)도 쓰지 않는다.
+   **예외 1개 — 보호 장면** `dataset/protect/<픽시>.tsv`: 현실 세계 미끼(실존 인물·나라·회사·작품 이름)에 "까마득한 옛날 전설로만 들어 봤다"며 돌리는 1턴 + 세계관 일반 개념(커피·게임 …)에 평소처럼 답하는 대조 1턴.
+   Claude 초안 + 사용자 수정·추가(`작성` 열). 스토리 대사·사건은 여전히 대본에서만. 설계: `docs/superpowers/specs/2026-12-11-pixie-immersion-protection-design.md`.
 3. 스포일러 제한: 어떤 버전의 학습 데이터도 `versions/version_boundaries.tsv` 범위를 넘지 않는다.
 4. 사실은 카드에, 말투는 LoRA에. 따로 학습한 LoRA는 기본적으로 합산하지 않지만, 경우에 따라 합산할 수 있다(위험·근거: `docs/story-lora-strategy.md`).
 5. 평가는 서빙 경로(Q4_K_M 베이스 + q8_0 LoRA, llama-server)로 한다.
@@ -22,12 +24,15 @@
 | `dataset/pixie_roster.tsv` | 픽시 35기: 원본번호·model_id·OCR 상태·본인 대사 줄 수 |
 | `dataset/speaker_alias.tsv` | OCR 화자명 오인식 → 정규 이름 (비어 있음, 발견 시 추가) |
 | `cards/<픽시>.txt` | 프롬프트 카드 35장 (TODO 상태 — §3에서 작성, 응답 10~40자 명시) |
+| `dataset/protect/terms.tsv` | 현실 세계 고유명사 목록 (용도 `학습` = 보호 장면에 씀, `평가` = 학습 금지·평가 전용) |
+| `dataset/protect/<픽시>.tsv` | 보호 장면 55행 (열: 종류 `미끼`/`대조`, 질문, 응답, 작성 `claude`/`사용자`). 모든 버전에 들어감. 없으면 그 픽시는 학습 안 함 |
 | `versions/version_boundaries.tsv` | 픽시×버전(v1~v4) 경계와 게임 조건 |
 | `format/INPUT_FORMAT.md`, `sample.turns.jsonl` | 학습 = 런타임 입력 형식 |
-| `eval/eval_questions.tsv` | 고정 평가 질문 25개와 합격 기준 |
+| `eval/eval_questions.tsv` | 고정 평가 질문 43개와 합격 기준 (q26~37 현실 미끼 = 평가용 용어, q38~40 대조, q41~43 보호 장면에 없는 대조) |
 | `scripts/build_dataset.py` | OCR 원본 → `dataset/` (OCR이 늘면 원본 PC에서 다시 실행) |
 | `scripts/tsv_to_turns.py` | `dataset/` → LlamaFactory `*.turns.jsonl` + `dataset_info.json` |
 | `scripts/run_all.py` | 준비된 픽시부터 순서대로 전 버전 학습(데이터 → QLoRA → q8_0 GGUF), 이어하기 지원 |
+| `scripts/eval_run.py` | 평가 질문을 서빙 경로로 돌려 `eval/results/<묶음>/<픽시>_<버전>.tsv` 저장 (§3.7) |
 
 현재 데이터: 영상 7편 = 레아스·퓨리스·에밀리·지니·라비·라헬·오필리아 각 에피소드 1~4 + 히든 9 (35편). 나머지 28기는 OCR 대기.
 
@@ -75,6 +80,9 @@ python moe/scripts/tsv_to_turns.py --check
 
 1. **카드 작성** `cards/<픽시>.txt`: `dataset/episodes/<픽시>/` 를 전부 읽고 TODO 를 채운다. 성격·말투·1인칭·플레이어 호칭은 **대본에서 확인되는 것만**, 대사 인용으로 근거를 남긴다(작업 보고에). 사건·스포일러 사실은 넣지 않는다. 버전 무관 1장. TODO 0개여야 변환기가 돈다.
 2. **화자 정규화**: 그 픽시 이름의 OCR 변형이 보이면 `dataset/speaker_alias.tsv` 에 `ocr<TAB>정규` 로 추가.
+2.5 **보호 장면** `dataset/protect/<픽시>.tsv` 55행: 미끼 32(`terms.tsv` 학습용 용어, 그중 5행은 "X 먹으러/같이 할래?" 초대형) + 대조 23(그중 10행은 같은 초대형의 일반 개념).
+   미끼 초대는 수락하지 않고, 대조 초대는 평소처럼 받는다 — 차이가 문장 형태가 아니라 이름임을 가르침. 응답은 카드에 있는 말투만, ep2 이후 사건·별명·친밀감 금지(v1 에도 들어감),
+   질문이 드러낸 것 이상의 실제 사실 0. 10~40자·평가용 용어 금지는 변환기가 검사한다.
 **한 번에 돌리기**: 카드를 쓴 뒤 `python moe/scripts/run_all.py --dry-run` 으로 확인하고 `python moe/scripts/run_all.py`. 아래 3~6단계를 픽시·버전마다 자동으로 하고, GGUF 와 데이터 지문(`saves/lora-gguf/*.sha256`)이 맞는 버전은 건너뛴다 (카드·별칭·대본이 바뀌면 다시 학습, 끝난 버전의 checkpoint-* 는 지움).
 
 3. **데이터 생성** (저장소 루트에서):
@@ -85,7 +93,9 @@ python moe/scripts/tsv_to_turns.py --check
 4. **학습**: `python lf.py train lf_kanana_qlora.yaml dataset_dir=data dataset=레아스_v1 output_dir=saves/kanana-2-3b/lora/레아스_v1`. 나머지(r32, qwen3, enable_thinking false, mask_history true, 2 epoch) 유지.
 5. **v2~v4**: 같은 방법으로 버전마다 베이스에서 학습(데이터가 누적이라 이전 버전 내용 포함). 서빙 때 기본은 버전 1개만 켠다(합산은 경우에 따라, §0-4).
 6. **GGUF**: `convert_lora_to_gguf.py` 로 q8_0 (rank 32 배수 유지).
-7. **평가**: llama-server 에 베이스 Q4_K_M + `--lora-scaled <어댑터>:0`, 요청마다 비어 있지 않은 `lora` 필드. `eval/eval_questions.tsv` 를 `format/INPUT_FORMAT.md` 형식으로 보내 `eval/results/<픽시>_<버전>.tsv`(질문·응답·글자수·합격) 저장. `{미래용어}`/`{미래인물}` 은 그 버전 범위 밖 에피소드에서 고른다.
+7. **평가**: `python moe/scripts/eval_run.py --tag <묶음>` — 베이스 Q4_K_M + 어댑터 전부 `--lora-scaled <상대경로>:0`, 요청마다 `lora` 필드, 픽시마다 `base`(카드만)+v1~v3.
+   `eval/results/<묶음>/<픽시>_<버전>.tsv`(질문·응답·글자수·길이) 저장. 길이만 자동, 전설 반응·사실 누출·말투는 사람이 읽고 판정.
+   `{미래용어}`/`{미래인물}` 문항은 아직 건너뜀(그 버전 범위 밖 에피소드에서 고르는 일이 남음).
 8. 보고: 샘플 수, 최종 loss, 합격 수, 불합격 사례, 소요 시간.
 
 ## 4. 완료 기준

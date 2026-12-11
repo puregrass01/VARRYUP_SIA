@@ -5,7 +5,7 @@
                                                    # → 중단돼도 다시 실행하면 이어서, 카드·별칭·대본이 바뀐 버전은 다시 학습
   python moe/scripts/run_all.py --check
 
-대상: dataset/pixie_roster.tsv 의 상태 "OCR 있음" + cards/<픽시>.txt 에 TODO 없음. 순서: model_id 배정 픽시 → 나머지(로스터 순).
+대상: dataset/pixie_roster.tsv 의 상태 "OCR 있음" + cards/<픽시>.txt 에 TODO 없음 + dataset/protect/<픽시>.tsv 있음. 순서: model_id 배정 픽시 → 나머지(로스터 순).
 버전: versions/version_boundaries.tsv 의 행 순서(v1→v4). 버전마다 그 버전까지의 누적 데이터로 베이스에서 따로 학습하고,
 서빙 때 기본은 버전 어댑터 1개만 켠다(합산은 경우에 따라, README §0-4). v4 는 story_ch_max(픽시별 메인 챕터)가 정해져야 실행.
 """
@@ -32,8 +32,9 @@ def read(p):
 
 
 def card_ready(pixie):
+    """카드 TODO 0개 + 보호 장면 파일(dataset/protect/<픽시>.tsv) 있음."""
     p = MOE / "cards" / f"{pixie}.txt"
-    return p.exists() and "TODO" not in p.read_text(encoding="utf-8")
+    return p.exists() and "TODO" not in p.read_text(encoding="utf-8") and (MOE / "dataset" / "protect" / f"{pixie}.tsv").exists()
 
 
 def plan(roster, versions, ready, done):
@@ -44,7 +45,7 @@ def plan(roster, versions, ready, done):
         pix = r["픽시"]
         for v in (x for x in versions if x["픽시"] == pix):
             if not ready(pix):
-                why = "카드 TODO 남음"
+                why = "카드 TODO 또는 보호 샘플 없음"
             elif v["버전"] == "v4" and not v["story_ch_max"].strip():  # done() 보다 먼저: 지문 계산이 미정 v4 에서 멈춤
                 why = "v4 메인 챕터 미정"
             elif done(pix, v["버전"]):
@@ -119,7 +120,8 @@ def check():
     vs = [{"픽시": p, "버전": v, "story_ch_max": ""} for p in "ABC" for v in ("v1", "v2", "v4")]
     got = plan(roster, vs, lambda p: p != "B", lambda p, v: (p, v) == ("A", "v1"))
     assert got == [("A", "v1", "이미 있음"), ("A", "v2", "run"), ("A", "v4", "v4 메인 챕터 미정"),
-                   ("B", "v1", "카드 TODO 남음"), ("B", "v2", "카드 TODO 남음"), ("B", "v4", "카드 TODO 남음")], got
+                   ("B", "v1", "카드 TODO 또는 보호 샘플 없음"), ("B", "v2", "카드 TODO 또는 보호 샘플 없음"),
+                   ("B", "v4", "카드 TODO 또는 보호 샘플 없음")], got
     with tempfile.TemporaryDirectory() as d:
         g = Path(d) / "A_v1-r32-q8_0.gguf"
         assert not done(g, "h")

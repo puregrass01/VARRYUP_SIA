@@ -16,12 +16,16 @@
     화자 없는 지문은 "[지문] …". 최근 --ctx 줄만 남김
   - 마지막 user 턴 맨 앞에만 "[상태] …" 줄 (런타임과 같게). 히스토리는 이전 --hist 쌍 + 이번 턴
   - assistant 턴이 --max-chars(기본 40) 를 넘으면 샘플 제외(개수 출력). 응답 길이 10~40자
+  - + 보호 장면 dataset/protect/<픽시>.tsv (README §0.2 예외, 모든 버전 공통): 히스토리 없는 1턴 샘플.
+    현실 고유명사 미끼 → 옛날 전설로만 들어 본 이름이라 모른다며 돌리기 / 대조 → 세계관 일반 개념에 평소처럼 답하기.
+    형식 오류·10~40자 밖·평가용 용어(protect/terms.tsv 용도=평가)가 있으면 조용히 버리지 않고 중단
 """
 import argparse
 import csv
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent  # moe/
@@ -44,6 +48,34 @@ def rows_of(path, alias):
         if text:
             spk = (r.get("화자") or "").strip()
             out.append((alias.get(spk, spk), text))
+    return out
+
+
+def mentions(text, term):
+    """term 이 낱말로 나옴 = 바로 앞이 한글 음절이 아님 ("실험이란"·"무서울" 의 이란·서울 은 아님)."""
+    i = text.find(term)
+    while i != -1:
+        if i == 0 or not "가" <= text[i - 1] <= "힣":
+            return True
+        i = text.find(term, i + 1)
+    return False
+
+
+def protect_rows(path, held):
+    """보호 장면 TSV(열: 종류 질문 응답 작성) → [(질문, 응답)]. held = 평가용 용어(학습 금지)."""
+    if not path.exists():
+        sys.exit(f"{path} 없음 → 보호 샘플부터 (docs/superpowers/specs/2026-12-11-pixie-immersion-protection-design.md)")
+    out = []
+    for i, r in enumerate(read_tsv(path), 2):
+        q, a = (r.get("질문") or "").strip(), (r.get("응답") or "").strip()
+        bad = ((r.get("종류") not in ("미끼", "대조") and "종류는 미끼|대조")
+               or (r.get("작성") not in ("claude", "사용자") and "작성은 claude|사용자")
+               or (not q and "질문 비어 있음")
+               or (not 10 <= len(a) <= 40 and f"응답 {len(a)}자 (10~40자)")
+               or next((f"평가용 용어 '{t}' 는 학습 금지" for t in held if mentions(f"{q} {a}", t)), None))
+        if bad:
+            sys.exit(f"{path}:{i}: {bad}")
+        out.append((q, a))
     return out
 
 
@@ -118,6 +150,12 @@ def build(pixie, version, ctx=6, hist=6, max_chars=40):
     for p in files:
         s, d = convert(rows_of(p, alias), pixie, system, state, ctx, hist, max_chars)
         samples += s; dropped += d
+    prot = HERE / "dataset" / "protect"
+    held = [r["용어"] for r in read_tsv(prot / "terms.tsv") if r["용도"] == "평가"]
+    for q, a in protect_rows(prot / f"{pixie}.tsv", held):
+        samples.append({"messages": [{"role": "system", "content": system},
+                                     {"role": "user", "content": f"{state}\n플레이어: {q}"},
+                                     {"role": "assistant", "content": a}]})
     return samples, dropped, files
 
 
@@ -166,6 +204,23 @@ def check():
     rows = [r for k in range(8) for r in (("Player", f"q{k}"), ("레아스", f"a{k}"))]
     m = convert(rows, "레아스", "SYS", "[상태] 버전=v1")[0][-1]["messages"]
     assert len(m) == 1 + 2 * 7 and m[1]["content"] == "플레이어: q1", m  # 이전 6쌍 + 이번 턴 = 런타임 상한과 같게
+    assert mentions("이란 알아?", "이란") and mentions("여기 (서울)?", "서울")
+    assert not mentions("실험이란 건", "이란") and not mentions("무서울 수도", "서울")
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "x.tsv"
+        def rows(*rs):
+            p.write_text("종류\t질문\t응답\t작성\n" + "".join("\t".join(r) + "\n" for r in rs), encoding="utf-8")
+        rows(("미끼", "트럼프 알아?", "트럼프요? 옛날 전설로만 들어 봤어요.", "claude"),
+             ("대조", "커피 좋아해?", "실험이란 게 커피 없인 안 되죠!", "사용자"))
+        assert protect_rows(p, ["이란"]) == [("트럼프 알아?", "트럼프요? 옛날 전설로만 들어 봤어요."),
+                                              ("커피 좋아해?", "실험이란 게 커피 없인 안 되죠!")]
+        for bad in (("미끼", "a", "짧아요", "claude"), ("미끼", "a", "x" * 41, "claude"), ("기타", "a", "열 글자가 넘는 대답", "claude"),
+                    ("미끼", "a", "열 글자가 넘는 대답", "gpt"), ("미끼", "이란 가 봤어?", "열 글자가 넘는 대답", "claude")):
+            rows(bad)
+            try:
+                protect_rows(p, ["이란"]); raise AssertionError(bad)
+            except SystemExit:
+                pass
     print("OK")
 
 
