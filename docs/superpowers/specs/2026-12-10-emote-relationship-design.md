@@ -71,10 +71,10 @@ Python(`tsv_to_turns.py`)과 C#(`StateVocab.cs`)이 같은 JSON 파일을 읽는
 ```
 
 ### 4.3 1턴 실행 파이프라인 (`EmoteChatSession` — Pre-Reply 동기 판정)
-1. **세션 락 & JSON 재로드**: `SemaphoreSlim` 획득 후 디스크의 `relationships/<픽시>.json`이 외부에서 수정되었으면 최신 `stats`를 다시 읽어 `warmth`/`stage`를 재계산.
-2. **0ms 규칙 프리스크린 (`PreTurnJudge.Prescreen`)**: `state_vocab.json` `reactions[].pattern` 정규식(적대·사과·선물·칭찬·호감·감사). 여러 개가 맞으면 engagement 가 가장 낮은 것(부정 우선). 적대 pattern 은 오탐이 거의 없는 직접적 욕설·명령만(닥쳐, 문장 끝 꺼져, 너+욕설 등) — '배고파 죽어'·'짜증 나는 일'·'내가 바보였어, 미안해' 는 LLM 이 판단.
+1. **세션 락**: `SemaphoreSlim` 획득.
+2. **0ms 규칙 프리스크린 (`PreTurnJudge.Prescreen`)**: `state_vocab.json` `reactions[].pattern` 정규식(적대·사과·선물·칭찬·호감·감사). 여러 개가 맞으면 engagement 가 가장 낮은 것(부정 우선). 적대 pattern 은 오탐이 거의 없는 직접적 욕설·명령만(닥쳐, 문장 끝 꺼져, 문장 끝 '너+욕설' 등) — '배고파 죽어'·'짜증 나는 일'·'내가 바보였어, 미안해' 는 LLM 이 판단.
 3. **Pre-Reply 경량 판정 (`PreTurnJudge`)**: `llama-server`에 `temperature: 0`, `response_format` JSON Schema로 `{ category, emotion, expression }` 만 요청. `category` 는 `reactions` 의 key(일상·칭찬·호감표현·선물·위로·사과·무시·적대), 프롬프트는 반응별 설명 + `example` 소수 예시 + 직전 2쌍. 스탯 변화량·engagement 는 반응표가 정한다. 규칙은 LLM 분류보다 더 부정적일 때만 우선(욕설인데 LLM 이 칭찬 — 아첨 편향 방지). 긍정 규칙은 LLM 을 뒤집지 않음('너 하나도 안 좋아해'·'미안하다고 하면 다야?' 는 LLM 이 부정으로 맞게 분류). 실패/타임아웃/잘못된 JSON 이면 규칙 결과(없으면 변화 없음)로 폴백.
-4. **상태 갱신·저장·이벤트 발행**: `RelationshipState.ApplyTurn()`이 델타 클램핑 및 전이 처리 후 원자적 JSON 저장 → **`StateUpdated` 이벤트를 스트리밍 직전에 발행** → `ExaChatClient.State`에 1줄 `[상태]` 문자열 주입(숫자 비노출).
+4. **JSON 재로드·상태 갱신·저장·이벤트 발행**: 판정 뒤 디스크의 `relationships/<픽시>.json`이 외부에서 수정되었으면 다시 읽음(판정 중 게임이 고친 값 보존, 공유 위반·반쯤 쓴 JSON 은 50ms 간격 최대 3회 재시도) → `RelationshipState.ApplyTurn()`이 델타 클램핑 및 전이 처리 → 원자적 JSON 저장(성공한 뒤에만 메모리 상태 갱신) → **`StateUpdated` 이벤트를 스트리밍 직전에 발행** → `ExaChatClient.State`에 1줄 `[상태]` 문자열 주입(숫자 비노출).
 5. **본 응답 스트리밍**: `ExaChatClient.StreamAsync()`가 `system` 프롬프트 KV 캐시를 보존한 채 10~40자 순수 대사를 스트리밍.
 
 ## 5. 확정된 기본 설계 결정

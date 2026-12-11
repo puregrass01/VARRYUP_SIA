@@ -361,6 +361,13 @@ static async Task EmoteTest()
         && judgeOnly.Prescreen("넌 정말 쓸모없어")?.Key == "적대"
         && judgeOnly.Prescreen("넌 쓸모없지 않아")?.Key is null,
         "적대 규칙은 직접적 욕설·명령만 (하소연·자기비하 사과·'배고파 죽어'·'꺼져 버렸어'·부정문은 무매치)");
+    // '너+욕설' 은 문장 끝 서술어일 때만: 그 말을 인용한 사과·위로가 적대(위기 중이면 결별)로 가지 않게
+    AssertTest(judgeOnly.Prescreen("너는 병신이야")?.Key == "적대"
+        && judgeOnly.Prescreen("너 멍청하다고 한 거 미안해")?.Key == "사과"
+        && judgeOnly.Prescreen("누가 너 멍청하대? 내가 혼내줄게") is null
+        && judgeOnly.Prescreen("너 쓸모없는 걱정 좀 그만해, 다 잘될 거야") is null
+        && judgeOnly.Prescreen("니가 쓸모없다고 생각한 적 한 번도 없어") is null,
+        "'너+욕설' 규칙은 문장 끝 욕설만 (인용한 사과·위로·편들기는 무매치)");
     var d1 = judgeOnly.Decide(vocab.FindReaction("사과"), vocab.FindReaction("무시")!, "서운함", "sad");
     AssertTest(d1.Category == "무시" && d1.Note == "무시", "긍정 규칙(사과)은 LLM 의 부정 판정(무시)을 뒤집지 않음 ('미안하다고 하면 다야?')");
     var d5 = judgeOnly.Decide(vocab.FindReaction("적대"), vocab.FindReaction("사과")!, "평온", "shy");
