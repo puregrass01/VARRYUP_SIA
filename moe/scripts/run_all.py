@@ -7,7 +7,7 @@
 
 대상: dataset/pixie_roster.tsv 의 상태 "OCR 있음" + cards/<픽시>.txt 에 TODO 없음. 순서: model_id 배정 픽시 → 나머지(로스터 순).
 버전: versions/version_boundaries.tsv 의 행 순서(v1→v4). 버전마다 그 버전까지의 누적 데이터로 베이스에서 따로 학습하고,
-서빙 때도 버전 어댑터 1개만 켠다(어댑터 합산 없음). v4 는 story_ch_max(픽시별 메인 챕터)가 정해져야 실행.
+서빙 때 기본은 버전 어댑터 1개만 켠다(합산은 경우에 따라, README §0-4). v4 는 story_ch_max(픽시별 메인 챕터)가 정해져야 실행.
 """
 import argparse
 import csv

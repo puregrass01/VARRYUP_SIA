@@ -7,9 +7,10 @@
 ## 0. 절대 규칙
 
 1. 실제 플레이어 닉네임을 어디에도 쓰지 않는다. 플레이어 화자는 `Player`, 본문 속 이름은 `*player*`.
+   플레이어 호칭(인칭)은 35개 LoRA 데이터셋마다 그 픽시가 플레이어를 부르는 학습 대사를 보고 정한다(카드 `플레이어 호칭`, 예: 레아스 `마스터`, 라헬 `함장님`).
 2. 합성 데이터 증강 금지. 학습 데이터는 `moe/dataset/` 대본에서만 만든다. LLM으로 대사를 지어내거나 늘리지 않는다. `stage_data.py --replay`(exa 합성 대화)도 쓰지 않는다.
 3. 스포일러 제한: 어떤 버전의 학습 데이터도 `versions/version_boundaries.tsv` 범위를 넘지 않는다.
-4. 사실은 카드에, 말투는 LoRA에. 따로 학습한 LoRA를 합산하지 않는다(`docs/story-lora-strategy.md`).
+4. 사실은 카드에, 말투는 LoRA에. 따로 학습한 LoRA는 기본적으로 합산하지 않지만, 경우에 따라 합산할 수 있다(위험·근거: `docs/story-lora-strategy.md`).
 5. 평가는 서빙 경로(Q4_K_M 베이스 + q8_0 LoRA, llama-server)로 한다.
 
 ## 1. 들어 있는 것
@@ -46,7 +47,7 @@
 ## 1.5 사용자 결정 (2026-12-10)
 
 1. **순차 진행**: OCR 이 끝나 카드를 쓸 수 있는 픽시부터 하나씩 LoRA 를 만든다. 최종 대상은 35기 = 일반 34 + 히든 캐릭터 1.
-2. **버전 4개** (학습 데이터는 누적, 버전마다 베이스에서 따로 학습, 서빙 때 1개만 켬):
+2. **버전 4개** (학습 데이터는 누적, 버전마다 베이스에서 따로 학습, 서빙 때 기본 1개만 켬, §0-4):
 
    | 버전 | 게임 조건 | 학습 대본 |
    |---|---|---|
@@ -82,7 +83,7 @@ python moe/scripts/tsv_to_turns.py --check
    ```
    → `data/레아스_v1.turns.jsonl`, `data/dataset_info.json` 에 `레아스_v1` 등록. 출력의 samples·dropped·길이 분포를 기록.
 4. **학습**: `python lf.py train lf_kanana_qlora.yaml dataset_dir=data dataset=레아스_v1 output_dir=saves/kanana-2-3b/lora/레아스_v1`. 나머지(r32, qwen3, enable_thinking false, mask_history true, 2 epoch) 유지.
-5. **v2~v4**: 같은 방법으로 버전마다 베이스에서 학습(데이터가 누적이라 이전 버전 내용 포함). 어댑터 합산 금지 — 서빙 때 버전 1개만 켠다.
+5. **v2~v4**: 같은 방법으로 버전마다 베이스에서 학습(데이터가 누적이라 이전 버전 내용 포함). 서빙 때 기본은 버전 1개만 켠다(합산은 경우에 따라, §0-4).
 6. **GGUF**: `convert_lora_to_gguf.py` 로 q8_0 (rank 32 배수 유지).
 7. **평가**: llama-server 에 베이스 Q4_K_M + `--lora-scaled <어댑터>:0`, 요청마다 비어 있지 않은 `lora` 필드. `eval/eval_questions.tsv` 를 `format/INPUT_FORMAT.md` 형식으로 보내 `eval/results/<픽시>_<버전>.tsv`(질문·응답·글자수·합격) 저장. `{미래용어}`/`{미래인물}` 은 그 버전 범위 밖 에피소드에서 고른다.
 8. 보고: 샘플 수, 최종 loss, 합격 수, 불합격 사례, 소요 시간.
