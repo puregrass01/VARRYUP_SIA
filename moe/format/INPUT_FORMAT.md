@@ -28,10 +28,14 @@ system 은 카드 파일을 LF·앞뒤 공백 제거로 읽은 것 (`ExaChatClie
 - `[기억]`: 이번 1차 학습 데이터에는 넣지 않는다(지식 그래프 미구축). 지식 그래프를 붙일 때 학습 데이터에도 같은 블록을 넣어 재학습한다.
 - 런타임 채팅에서는 `[장면]`/`[지문]` 없이 `플레이어: <입력>` 한 줄이 기본.
 - 런타임: `ExaChatClient.State = "[상태] 버전=v1"` 로 두고 `AskAsync("플레이어: <입력>")`. `State` 는 보내는 마지막 user 턴 앞에만 붙고 history 에는 남지 않는다.
+- 런타임 생성 설정 (moe, `eval_run.py` 의 `SAMPLING` 과 같게):
+  `new ExaChatClient(http, card) { MaxTokens = 64, Temperature = 0.7, RepeatPenalty = 1.1, RepeatLastN = 64, HistoryReplyMaxChars = 40 }`.
+  64토큰이면 40자 응답은 안 잘리고 반복 폭주는 끊긴다. history 에는 40자 안으로 정리한 응답만 남긴다(학습 응답 길이와 같게).
 
 ## 보호 장면
 
-`dataset/protect/<픽시>.tsv` 행은 히스토리 없는 1턴 샘플로 같은 형식이 된다: system=카드, user=`[상태] 버전=vN\n플레이어: <질문>`, assistant=<응답>. 모든 버전에 같은 행.
+`dataset/protect/<픽시>.tsv` 행은 히스토리 없는 1턴 샘플로 같은 형식이 된다: system=카드, user=`[상태] 버전=vN\n플레이어: <질문>`, assistant=<응답>.
+`버전` 열 = 그 행을 넣을 최소 버전 (비면 v1). 미끼·대조는 v1(모든 버전), 대본 대사에서 가져온 `세계` 행은 그 에피소드의 버전부터(ep1=v1, ep2~4=v2, ep9=v3).
 
 ## 플레이어 이름
 

@@ -50,6 +50,16 @@ public sealed class ExaChatClient
     public int MaxHistoryPairs { get; init; } = 6;
     public int MaxTokens { get; init; } = 256;
     public double Temperature { get; init; } = 0.7;
+    /// <summary>llama-server repeat_penalty. null 이면 보내지 않음(서버 기본). moe 는 1.1 — 3B 가 "칫! 칫! …" 처럼 같은 말을 끝없이 반복하는 것을 막음.</summary>
+    public double? RepeatPenalty { get; init; }
+    /// <summary>repeat_penalty 가 보는 최근 토큰 수. null 이면 보내지 않음. moe 는 64.</summary>
+    public int? RepeatLastN { get; init; }
+    /// <summary>
+    /// history 에 넣을 assistant 응답의 최대 글자 수. null 이면 그대로 저장(exa).
+    /// moe 는 40: 학습 응답이 10~40자라, 긴 응답이나 잘린 폭주 응답을 그대로 넣으면 다음 6턴 동안 다시 읽혀 말투가 무너짐.
+    /// 넘으면 그 안의 마지막 문장 끝(. ! ? … ~)까지, 없으면 그 글자 수에서 자름 (eval_run.py history_reply 와 같은 규칙).
+    /// </summary>
+    public int? HistoryReplyMaxChars { get; init; }
     /// <summary>true 면 서버가 직전 요청과 겹치는 앞부분(system + 이전 턴들)의 KV 캐시를 재사용.</summary>
     public bool CachePrompt { get; init; } = true;
     /// <summary>요청부터 첫 응답 조각까지의 상한 (프롬프트 처리 포함).</summary>
@@ -152,8 +162,18 @@ public sealed class ExaChatClient
             // 템플릿이 어차피 trim 하므로 정리해서 저장. 참고: history 의 assistant 턴은 빈 <think> 없이 렌더링되므로
             // (학습 형식) 직전 응답 부분은 매 턴 다시 처리됨 — CPU 전용이면 ChatModelHost 가 --cache-reuse 8 로 줄임.
             _history.Add(Msg("user", userText));
-            _history.Add(Msg("assistant", reply.ToString().Trim()));
+            _history.Add(Msg("assistant", TrimForHistory(reply.ToString(), HistoryReplyMaxChars)));
         }
+    }
+
+    /// <summary>history 저장용 응답 정리. <see cref="HistoryReplyMaxChars"/> 참고.</summary>
+    public static string TrimForHistory(string reply, int? maxChars)
+    {
+        reply = reply.Trim();
+        if (maxChars is not int limit || reply.Length <= limit) return reply;
+        var head = reply[..limit];
+        int end = head.LastIndexOfAny(new[] { '.', '!', '?', '…', '~' });
+        return (end > 0 ? head[..(end + 1)] : head).Trim();
     }
 
     /// <summary>
@@ -206,6 +226,8 @@ public sealed class ExaChatClient
             ["temperature"] = Temperature,
             ["cache_prompt"] = CachePrompt,
         };
+        if (RepeatPenalty is double rp) body["repeat_penalty"] = rp;
+        if (RepeatLastN is int rn) body["repeat_last_n"] = rn;
         return new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
