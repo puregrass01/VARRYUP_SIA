@@ -1,9 +1,19 @@
 픽시	번호	종류	제목	영상	시작	끝	줄
+네이즈	1	NORMAL	약골이 믿을 건 사나이뿐	qEaFMaHlF94	9	220	84
+네이즈	2	NORMAL	말이 그렇다는 거지	qEaFMaHlF94	220	330	38
+네이즈	3	NORMAL	누굴 구할까?	qEaFMaHlF94	342	741	120
+네이즈	4	NORMAL	정체 모를 아가씨	qEaFMaHlF94	756	1267	159
+네이즈	9	HIDDEN	(히든)두근두근 비밀 정원	qEaFMaHlF94	2553	2797	99
 라비	1	NORMAL	졸면서 실험하지 맙시다	p9sXq1g1K1A	14.0	418.0	141
 라비	2	NORMAL	라비의 엉뚱한 실험실	p9sXq1g1K1A	430.0	786.0	147
 라비	3	NORMAL	금단의 영역	p9sXq1g1K1A	799.0	1207.0	142
 라비	4	NORMAL	라비가 바라는것	p9sXq1g1K1A	1217.0	1928.0	249
 라비	9	HIDDEN	(히든) Nice Hat.	p9sXq1g1K1A	3643.0	4176.0	173
+라시스	1	NORMAL	선생님이 필요해	8EITHNrmikg	9	241	90
+라시스	2	NORMAL	종이책이 좋아요	8EITHNrmikg	253	664	143
+라시스	3	NORMAL	깨져버린안경	8EITHNrmikg	671	1075	118
+라시스	4	NORMAL	안경의비밀	8EITHNrmikg	1075	1568	161
+라시스	9	HIDDEN	(히든) 안경을 쓴 이유요?	8EITHNrmikg	3198	3529	105
 라헬	1	NORMAL	두얼굴의라헬	-FnYlePxyxw	10	172	63
 라헬	2	NORMAL	라헬을 믿을 수 있나요?	-FnYlePxyxw	186	396	71
 라헬	3	NORMAL	썰렁하다고 하지 마요	-FnYlePxyxw	406	884	177
@@ -14,6 +24,11 @@
 레아스	3	NORMAL	레아스와나	AdAmBuZWz7o	516	811	112
 레아스	4	NORMAL	뜻밖의위기	AdAmBuZWz7o	823	1334	214
 레아스	9	HIDDEN	(히든) 쿨럭쿨럭	AdAmBuZWz7o	2482	2684	99
+에리얼	1	NORMAL	탁구!	7Dpn5Z-74C4	1745	2071	96
+에리얼	2	NORMAL	오빠!	7Dpn5Z-74C4	2071	2421	114
+에리얼	3	NORMAL	승부!	7Dpn5Z-74C4	2469	3020	174
+에리얼	4	NORMAL	격돌!	7Dpn5Z-74C4	3031	3380	135
+에리얼	9	HIDDEN	(히든) 또승부!	7Dpn5Z-74C4	3390	3684	116
 에밀리	1	NORMAL	정전이라니!	fnW4eDOfJls	11.0	178.0	73
 에밀리	2	NORMAL	까다로운에밀리 아가씨	fnW4eDOfJls	189.0	329.0	58
 에밀리	3	NORMAL	나는 겁쟁이랍니다	fnW4eDOfJls	339.0	699.0	168
@@ -29,8 +44,23 @@
 지니	3	NORMAL	제임스를찾아라!	NcRr_5CPeIY	450.0	662.0	92
 지니	4	NORMAL	기름진사랑	NcRr_5CPeIY	671.0	1096.0	177
 지니	9	HIDDEN	(히든) 새로운발명품	NcRr_5CPeIY	2127.0	2376.0	123
+카나	1	NORMAL	카나는00를좋아해	FTyV2mrikoM	10	312	104
+카나	2	NORMAL	카나는00를싫어해	FTyV2mrikoM	320	575	98
+카나	3	NORMAL	카나의00이 수상해	FTyV2mrikoM	586	853	99
+카나	4	NORMAL	카나는00도좋아해	FTyV2mrikoM	862	1355	163
+카나	9	HIDDEN	(히든) 카나는정말로00을 좋아해	FTyV2mrikoM	2618	2906	114
+카루	1	NORMAL	사건1-화재 발생!	pGC5FSC55x4	9	257	86
+카루	2	NORMAL	사건2-실종 사건!	pGC5FSC55x4	269	481	79
+카루	3	NORMAL	사건3-수색 작전!	pGC5FSC55x4	491	826	135
+카루	4	NORMAL	사건4-공식 임명!	pGC5FSC55x4	835	1261	162
+카루	9	HIDDEN	(히든) 보너스 사건 -물건 찾기!	pGC5FSC55x4	2618	2907	116
 퓨리스	1	NORMAL	퓨리스,무서운 아이!	wbjEKGfzYos	10.0	255.0	96
 퓨리스	2	NORMAL	잘못된만남	wbjEKGfzYos	266.0	472.0	85
 퓨리스	3	NORMAL	우리 친구지?	wbjEKGfzYos	499.0	799.0	146
 퓨리스	4	NORMAL	해답풀이	wbjEKGfzYos	813.0	1127.0	122
 퓨리스	9	HIDDEN	(히든) 마음의 이정표	wbjEKGfzYos	2269.0	2552.0	134
+플로렌스	1	NORMAL	무서워,플로렌스!	BT-7n4wtEl0	10	246	81
+플로렌스	2	NORMAL	무리하지 마,플로렌스!	BT-7n4wtEl0	257	385	41
+플로렌스	3	NORMAL	일어나, 플로렌스!	BT-7n4wtEl0	397	750	140
+플로렌스	4	NORMAL	고마워,플로렌스!	BT-7n4wtEl0	760	1098	121
+플로렌스	9	HIDDEN	(히든) 나만 믿어, 플로렌스!	BT-7n4wtEl0	2408	2683	111
